@@ -387,39 +387,20 @@ button,a,label,select,input,textarea,.tab,.ficha{touch-action:manipulation}
     </div>
 
     <div class="page" id="pg-metricas">
-      <div class="cards" id="c-deuda"><div class="loading">Cargando...</div></div>
-      <div class="filtros">
-        <label>Desde</label><input type="date" class="fi" id="d1"/>
-        <label>Hasta</label><input type="date" class="fi" id="d2"/>
-        <button class="btn-f" onclick="cargarVentas()">Aplicar</button>
-        <button class="btn-fs" onclick="rangoMes(0)">Este mes</button>
-        <button class="btn-fs" onclick="rangoMes(-1)">Mes anterior</button>
-        <button class="btn-fs" onclick="rangoAno()">Este año</button>
-      </div>
-      <div class="cards" id="c-ventas"><div class="loading">Cargando...</div></div>
+      <!-- 2026-12-02 (Andreu): Métricas es solo esta gráfica de crecimiento de ventas, página y WhatsApp -->
       <div class="chart-card">
-        <div class="ct">Ventas por día</div>
-        <div style="position:relative;height:200px"><canvas id="ch-dias"></canvas></div>
-      </div>
-      <div class="row2">
-        <div class="chart-card" style="margin:0">
-          <div class="ct">Canal</div>
-          <div style="position:relative;height:200px"><canvas id="ch-canal"></canvas></div>
+        <div class="ct">Crecimiento de ventas</div>
+        <div class="filtros" role="group" aria-label="Periodo y canales">
+          <button class="btn-fs" data-meses="3" onclick="crecer(3)">3 meses</button>
+          <button class="btn-fs" data-meses="6" onclick="crecer(6)">6 meses</button>
+          <button class="btn-fs" data-meses="9" onclick="crecer(9)">9 meses</button>
+          <button class="btn-fs" data-meses="12" onclick="crecer(12)">12 meses</button>
+          <label style="margin-left:12px"><input type="checkbox" id="cr-pag" checked onchange="crecer()"/> Página</label>
+          <label><input type="checkbox" id="cr-wa" checked onchange="crecer()"/> WhatsApp</label>
         </div>
-        <div class="chart-card" style="margin:0">
-          <div class="ct">País</div>
-          <ul class="rk" id="rk-pais"><li class="loading" style="padding:20px 0">Cargando...</li></ul>
-        </div>
-      </div>
-      <div class="row2">
-        <div class="chart-card" style="margin:0">
-          <div class="ct">Top 5 clientes</div>
-          <ul class="rk" id="rk-clientes"><li class="loading" style="padding:20px 0">Cargando...</li></ul>
-        </div>
-        <div class="chart-card" style="margin:0">
-          <div class="ct">Top 5 productos</div>
-          <ul class="rk" id="rk-productos"><li class="loading" style="padding:20px 0">Cargando...</li></ul>
-        </div>
+        <div class="cards" id="cr-resumen"><div class="loading">Cargando...</div></div>
+        <div style="position:relative;height:320px"><canvas id="ch-crec" role="img" aria-label="Ventas por periodo, página y WhatsApp"></canvas></div>
+        <div class="sub" id="cr-nota" style="margin-top:8px;color:var(--muted);font-size:12px"></div>
       </div>
     </div>
   </main>
@@ -559,7 +540,7 @@ function salir(){ U=P=''; envios=[]; envCargadoEl=0; envFaltan=undefined; $('app
 let pgActual='envios';
 async function actualizarActual(){
   const b=$('b-act'); b.disabled=true; b.style.opacity='.5';
-  const f={envios:()=>cargarEnvios({forzar:true}),pedir:cargarPedir,rotulos:cargarRotulos,registro:()=>Promise.all([cargarRegistro(),ROL==='jp'&&cargarCostos()]),metricas:()=>Promise.all([cargarDeuda(),cargarVentas()])}[pgActual];
+  const f={envios:()=>cargarEnvios({forzar:true}),pedir:cargarPedir,rotulos:cargarRotulos,registro:()=>Promise.all([cargarRegistro(),ROL==='jp'&&cargarCostos()]),metricas:()=>crecer(null,true)}[pgActual];
   try{ await f(); toast('Actualizado'); }catch(e){ toast('No se pudo actualizar','err'); }
   b.disabled=false; b.style.opacity='';
 }
@@ -572,7 +553,7 @@ function ir(pg,btn){
   if(pg==='pedir') cargarPedir();
   if(pg==='rotulos') cargarRotulos();
   if(pg==='registro'){ cargarRegistro(); if(ROL==='jp') cargarCostos(); }
-  if(pg==='metricas'){ cargarDeuda(); if(!$('d1').value) rangoMes(0); }
+  if(pg==='metricas') crecer();
 }
 
 // ============================================================
@@ -1521,6 +1502,53 @@ async function regEliminar(i){
     if(r.error){ toast(r.error,'err'); return; }
     ventasReg=ventasReg.filter(v=>v!==x); pintarRegistro(); toast(`Venta #${x.id} eliminada ✓`);
   }catch(e){ toast('No se pudo eliminar: '+errTxt(e),'err'); }
+}
+
+// ============================================================
+// CRECIMIENTO (2026-12-02): página y WhatsApp, cada uno en su línea; 3 meses por semana, 6 a 12 por mes.
+let crDatos=null, crMeses=3;
+async function crecer(m,forzar){
+  if(m) crMeses=m;
+  document.querySelectorAll('[data-meses]').forEach(b=>b.classList.toggle('btn-f',+b.dataset.meses===crMeses));
+  if(!crDatos||forzar){
+    $('cr-resumen').innerHTML='<div class="loading">Cargando...</div>';
+    try{ const r=await get({action:'crecimiento'}); if(r.error){ $('cr-resumen').innerHTML=`<div class="loading">${esc(r.error)}</div>`; return; } crDatos=r; }
+    catch(e){ $('cr-resumen').innerHTML='<div class="loading">Error de conexión</div>'; return; }
+  }
+  const hoyD=new Date(crDatos.hoy+'T12:00:00'), ini=new Date(hoyD); ini.setMonth(ini.getMonth()-crMeses);
+  const primero=crDatos.dias.length?new Date(crDatos.dias[0].dia+'T12:00:00'):hoyD, corto=primero>ini;
+  if(corto) ini.setTime(primero.getTime());   // la hoja arranca después: no se pintan ceros antes de que existiera
+  const semanal=crMeses<=3, clave=iso=>{ const d=new Date(iso+'T12:00:00');
+    if(!semanal) return iso.slice(0,7);
+    d.setDate(d.getDate()-((d.getDay()+6)%7)); return d.toISOString().slice(0,10); };
+  // Periodos completos del rango; el último (en curso) se marca aparte para no leerlo como caída
+  const g={}; let k=clave(ini.toISOString().slice(0,10));
+  for(const d=new Date(ini); d<=hoyD; d.setDate(d.getDate()+1)){ k=clave(d.toISOString().slice(0,10)); g[k]=g[k]||{pagina:0,whatsapp:0,pp:0,pw:0}; }
+  for(const x of crDatos.dias){ const c=clave(x.dia); if(!g[c]||x.dia<ini.toISOString().slice(0,10)) continue;
+    g[c].pagina+=x.pagina; g[c].whatsapp+=x.whatsapp; g[c].pp+=x.pedidos_pagina; g[c].pw+=x.pedidos_whatsapp; }
+  const ks=Object.keys(g).sort(), enCurso=ks[ks.length-1];
+  const et=ks.map(x=>(semanal?fFecha(x):MES[+x.slice(5,7)-1]+' '+x.slice(2,4))+(x===enCurso?' (en curso)':''));
+  const verP=$('cr-pag').checked, verW=$('cr-wa').checked, ds=[];
+  if(verP) ds.push({label:'Página',data:ks.map(x=>g[x].pagina),borderColor:'#2a78d6',backgroundColor:'#2a78d6',tension:.25,pointRadius:3,
+    segment:{borderDash:c=>c.p1DataIndex===ks.length-1?[5,4]:undefined}});
+  if(verW) ds.push({label:'WhatsApp',data:ks.map(x=>g[x].whatsapp),borderColor:'#22c55e',backgroundColor:'#22c55e',tension:.25,pointRadius:3,
+    segment:{borderDash:c=>c.p1DataIndex===ks.length-1?[5,4]:undefined}});
+  // Crecimiento: primer periodo completo contra el último completo, de lo que esté prendido
+  const tot=x=>(verP?g[x].pagina:0)+(verW?g[x].whatsapp:0), comp=ks.slice(1,-1); // fuera el primero (puede ir partido) y el en curso
+  // Semanal: 4 primeras semanas completas contra las 4 últimas (una semana sola salta mucho); mensual: primer mes contra el último
+  const w=semanal?Math.min(4,Math.floor(comp.length/2)):1, prom=L=>L.length?L.reduce((s,x)=>s+tot(x),0)/L.length:0;
+  const a=prom(comp.slice(0,w)), z=prom(comp.slice(-w)), suma=ks.reduce((s,x)=>s+tot(x),0);
+  const ped=ks.reduce((s,x)=>s+(verP?g[x].pp:0)+(verW?g[x].pw:0),0), cre=a?Math.round((z/a-1)*100):null, u=semanal?'semana':'mes';
+  $('cr-resumen').innerHTML=`
+    <div class="card"><div class="lbl">Ventas de los ${crMeses} meses</div><div class="val">${cop(suma)}</div><div class="sub">${ped} pedidos</div></div>
+    <div class="card"><div class="lbl">${semanal?'Promedio de las 4 primeras semanas completas contra las 4 últimas':'Primer mes completo contra el último'}</div><div class="val ${cre==null?'':cre>=0?'green':'red'}">${cre==null?'—':(cre>=0?'+':'')+cre+'%'}</div><div class="sub">${comp.length?cop(a)+' → '+cop(z):'Sin periodos completos'}</div></div>`;
+  destroy('crec');
+  ch.crec=new Chart($('ch-crec'),{type:'line',data:{labels:et,datasets:ds},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:true,labels:{color:'#999',boxWidth:10}},tooltip:{callbacks:{label:c=>` ${c.dataset.label}: ${cop(c.raw)} · ${c.dataset.label==='Página'?g[ks[c.dataIndex]].pp:g[ks[c.dataIndex]].pw} pedidos`}}},
+      scales:{x:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#666',font:{size:10},maxRotation:45}},
+        y:{beginAtZero:true,grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#666',font:{size:10},callback:v=>v>=1e6?'$'+(v/1e6).toFixed(1)+'M':'$'+(v/1000).toFixed(0)+'k'}}}}});
+  $('cr-nota').textContent=(corto?`El histórico arranca el ${fFecha(crDatos.dias[0].dia)} ${crDatos.dias[0].dia.slice(0,4)}: antes no hay datos. `:'')+`Por ${u}. El último punto, punteado, va en curso. Fuente: BD Panel (página = canal SHOPIFY; WhatsApp = canal WHATSAPP; devoluciones y cambios no entran).`;
 }
 
 // ============================================================
