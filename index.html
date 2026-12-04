@@ -165,7 +165,7 @@ main{padding:14px 16px 24px;max-width:1300px;margin:0 auto}
 /* Para despachar (Juan Pablo, 2026-11-15): amarillo, distinto del naranja de «Mirar si hay en bodega»; con este estado se imprime el rótulo */
 .pedido.env-despachar{border-color:rgba(250,204,21,.45);border-left:3px solid #facc15}
 .chip-despachar{background:rgba(250,204,21,.16);color:#fde047;border:1px solid rgba(250,204,21,.45)}
-.chip-cobro{background:#dc2626;color:#fff;font-size:13px;font-weight:800;padding:3px 10px;border:1px solid #fecaca}
+.chip-cobro{background:#dc2626;color:#fff;font-size:1.3rem;font-weight:800;padding:4px 12px;border:2px solid #fecaca;text-transform:uppercase;letter-spacing:.3px}
 .chip-multa{background:rgba(251,146,60,.16);color:#fb923c;border:1px solid rgba(251,146,60,.5)}
 .chip-shop{background:rgba(42,120,214,.12);color:#8ab8f0;border:1px solid rgba(42,120,214,.3)}
 .chip-err{background:rgba(248,113,113,.12);color:#f87171;border:1px solid rgba(248,113,113,.3)}
@@ -692,11 +692,17 @@ function plazoChip(limite,estado){
   return `<span class="chip ${cls}">Debe llegar máximo el ${fFecha(limite)} · ${cuanto}</span>`;
 }
 
+// Contraentrega (Dueño, 2026-12-04): si se va sin avisar que se cobra, el cliente deshonesto no paga. Texto + ícono, no solo color.
+// El envío de contraentrega va aparte y lo cobra la transportadora (Bogotá $10.000, intermedias $20.000, alejadas $25.000): no está en la hoja.
+function chipCobro(x){
+  if(!x||!x.cobrar) return '';
+  return `<span class="chip chip-cobro" role="status">💵 Contraentrega · cobrar ${x.cobro?esc(cop(x.cobro))+' + envío':'el valor del pedido (pago mixto: confirma cuánto) + envío'}</span>`;
+}
 function envClase(e){ return ['POR PEDIR','EN CHINA','EN CAMINO','PAUSADO'].includes(e)?'env-espera':e==='POR DESPACHAR'?'env-despachar':e==='POR REVISAR'?'env-hacer':'env-ok'; }
 
 function envTarjeta(x,i){
   const s=x.shopify;
-  const chips=(x.cobrar?`<span class="chip chip-cobro">Al cobro (contraentrega) ${x.cobro?esc(cop(x.cobro)):'· mixto: confirma el valor'}</span>`:'')
+  const chips=chipCobro(x)
     +`<span class="chip ${x.canal==='SHOPIFY'?'chip-shop':'chip-ok'}">${x.canal==='SHOPIFY'?'Página':'WhatsApp'}</span>`
     +(x.importacion?`<span class="chip chip-pacho">${x.estado==='POR PEDIR'?'importación: toca pedirla a Pacho':'importación'}</span>`
       :(x.prendas||[]).length&&(x.prendas||[]).every(p=>p.origen==='B')?'<span class="chip chip-ok">en bodega</span>':'')
@@ -979,7 +985,7 @@ async function cargarRotulos(){
 
 function rotFila(x){
   const f=rotFalta(x), rojo=t=>`<span class="falta-txt">${t}</span>`;
-  const chips=(x.importacion?'<span class="chip chip-pacho">importación</span>':'')
+  const chips=chipCobro(x)+(x.importacion?'<span class="chip chip-pacho">importación</span>':'')
     +(ROT_ESPERA.includes(x.estado)?`<span class="chip chip-pend">${{'POR REVISAR':'revisar bodega','POR PEDIR':'por pedir a Pacho','EN CHINA':'pedido a China'}[x.estado]||'viene para Colombia'}</span>`:'')
     +(x.estado==='PREPARANDO'?'<span class="chip chip-shop">preparando</span>':'')
     +(x.estado==='POR DESPACHAR'?'<span class="chip chip-despachar">para despachar</span>':'')
@@ -1320,7 +1326,7 @@ function pintarPedir(){
           <div class="pprod">${esc(x.titulo)}</div>
           <div style="margin:6px 0"><span class="ped-talla">${esc(x.talla||'Única')}</span>${x.opciones?`<span class="pmeta">${esc(x.opciones)}</span>`:''}</div>
           <div class="pmeta">${esc(x.persona||'—')} · compró ${fFecha(x.fecha)} · ${numPed(x)}${x.canal==='SHOPIFY'&&!x.shopifyPedido?' · página':''}</div>
-          <div>${plazoChip(x.limite,'')}</div>
+          <div>${chipCobro(envios.find(e=>String(e.id)===String(x.id)))}${plazoChip(x.limite,'')}</div>
         </div>
       </div>
       <div class="pctrl">
