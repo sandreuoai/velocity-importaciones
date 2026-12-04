@@ -165,6 +165,8 @@ main{padding:14px 16px 24px;max-width:1300px;margin:0 auto}
 /* Para despachar (Juan Pablo, 2026-11-15): amarillo, distinto del naranja de «Mirar si hay en bodega»; con este estado se imprime el rótulo */
 .pedido.env-despachar{border-color:rgba(250,204,21,.45);border-left:3px solid #facc15}
 .chip-despachar{background:rgba(250,204,21,.16);color:#fde047;border:1px solid rgba(250,204,21,.45)}
+.chip-cobro{background:#dc2626;color:#fff;font-size:13px;font-weight:800;padding:3px 10px;border:1px solid #fecaca}
+.chip-multa{background:rgba(251,146,60,.16);color:#fb923c;border:1px solid rgba(251,146,60,.5)}
 .chip-shop{background:rgba(42,120,214,.12);color:#8ab8f0;border:1px solid rgba(42,120,214,.3)}
 .chip-err{background:rgba(248,113,113,.12);color:#f87171;border:1px solid rgba(248,113,113,.3)}
 .env-guia{font-size:13px;color:var(--text);margin-top:6px}
@@ -267,7 +269,8 @@ button,a,label,select,input,textarea,.tab,.ficha{touch-action:manipulation}
   .rotulo .campo ul.chico{font-size:1.1cqw;line-height:1.1}
   .rotulo .campo li{list-style-position:inside;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rotulo .campo li.rot-mas{background:none;color:#000;list-style:none;font-style:italic;font-weight:400}
   .rotulo .campo span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-  .rotulo .marca .cobrar{background:#000;color:#fff;font-size:1.9cqw;font-weight:900;padding:.3cqw 1cqw;white-space:nowrap;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .rotulo .marca .cobrar{background:#000;color:#fff;font-size:2cqw;font-weight:900;padding:.3cqw 1cqw;white-space:nowrap;line-height:1.1;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .rotulo .marca .cobrar small{display:block;font-size:1.05cqw;font-weight:900;letter-spacing:.2px}
   .rotulo .fila2{display:flex;gap:2cqw}.rotulo .fila2>.campo{flex:1;min-width:0}
 }
 </style>
@@ -451,7 +454,9 @@ async function get(params){ return post(params); }
 // El PDF a Pacho no se repite y espera hasta 5 min (2026-11-12: con muchas prendas pasaba de 35 s, se cortaba y el
 // reintento chocaba con el primero, que seguía armándolo).
 // 2026-12-02: el 502 del CRM (Google falló) se reintenta igual que «ocupado»; huella 96ffaefa6e.
-const SIN_REINTENTO={rot_impreso:1,envio_foto:1,pacho_pedir:1,pacho_deshacer:1}, ESPERA={pacho_pedir:300000,pacho_ultimo:90000};
+// 2026-12-03: envio_avisar (OCR de la guía en Drive + Shopify + WhatsApp tras el candado de 15 s) pasaba de 35 s y se
+// cortaba aunque Google siguiera; espera 2 min (Apps Script deja hasta 6). El reintento no repite el WhatsApp. Huella 8d3dc7cdad.
+const SIN_REINTENTO={rot_impreso:1,envio_foto:1,pacho_pedir:1,pacho_deshacer:1}, ESPERA={pacho_pedir:300000,pacho_ultimo:90000,envio_avisar:120000};
 // Dentro del CRM metido en el panel de Santiago: la sesión va como token (sin cookies de terceros).
 function VS_TOK(){ try{ return (typeof window!=='undefined'&&window.VS_CRM&&window.top!==window)?localStorage.getItem('vs_tok')||'':''; }catch(e){ return ''; } }
 // Vigía de errores del equipo (2026-11-27): solo dentro del CRM (mismo origen). Lo que el panel le muestra a Juan Pablo o
@@ -691,7 +696,8 @@ function envClase(e){ return ['POR PEDIR','EN CHINA','EN CAMINO','PAUSADO'].incl
 
 function envTarjeta(x,i){
   const s=x.shopify;
-  const chips=`<span class="chip ${x.canal==='SHOPIFY'?'chip-shop':'chip-ok'}">${x.canal==='SHOPIFY'?'Página':'WhatsApp'}</span>`
+  const chips=(x.cobrar?`<span class="chip chip-cobro">Al cobro (contraentrega) ${x.cobro?esc(cop(x.cobro)):'· mixto: confirma el valor'}</span>`:'')
+    +`<span class="chip ${x.canal==='SHOPIFY'?'chip-shop':'chip-ok'}">${x.canal==='SHOPIFY'?'Página':'WhatsApp'}</span>`
     +(x.importacion?`<span class="chip chip-pacho">${x.estado==='POR PEDIR'?'importación: toca pedirla a Pacho':'importación'}</span>`
       :(x.prendas||[]).length&&(x.prendas||[]).every(p=>p.origen==='B')?'<span class="chip chip-ok">en bodega</span>':'')
     +(s?`<span class="chip chip-shop">Shopify ${esc(s.pedido)}${s.cancelado?': cancelado':s.estado?': '+esc(SHOP_TXT[s.estado]||s.estado.toLowerCase()):''}</span>`:'')
@@ -816,6 +822,8 @@ async function envDespachar(i){
 
 async function envGuardar(i,estado,extra){
   const x=envios[i]; if(!x||envBusy) return;
+  // Contraentrega (Andreu, 2026-12-04): si el courier entrega sin cobrar, se pierde la plata. Antes de despachar se confirma.
+  if(estado==='DESPACHADO'&&x.estado!=='DESPACHADO'&&x.cobrar&&!confirm(`#${x.id} es CONTRAENTREGA: el courier debe cobrar ${x.cobro?cop(x.cobro):'el valor del pedido'} al entregar.\n\n¿La guía y el rótulo dicen «Al cobro (contraentrega)»?`)) return;
   envBusy=true; toast('Guardando...');
   // Si el primer intento sí guardó y se perdió la respuesta, el reintento contesta antes=estado nuevo: se usa el de antes.
   const antes0=x.estado;
@@ -1057,7 +1065,7 @@ function rotulosHTML(lista){
   const rot=x=>{
     const it=rotItems(x.producto);
     return `<div class="rotulo">
-      <div class="marca"><img src="${ROT_LOGO}" alt="Velocity Savage">${x.cobrar?`<span class="cobrar">POR COBRAR${x.cobrar===1&&x.venta?' '+esc(cop(x.venta)):' · mixto'}</span>`:''}<span>#${esc(x.id)}</span></div>
+      <div class="marca"><img src="${ROT_LOGO}" alt="Velocity Savage">${x.cobrar?`<span class="cobrar"><small>AL COBRO (CONTRAENTREGA)</small>${x.cobrar===1&&x.venta?esc(cop(x.venta)):'mixto: confirma el valor'}</span>`:''}<span>#${esc(x.id)}</span></div>
       <div class="campo"><small>Nombre</small><span>${esc(x.persona)}</span></div>
       <div class="fila2"><div class="campo"><small>Cédula</small><span>${esc(x.cedula)}</span></div>
       <div class="campo"><small>Celular</small><span class="cel">${esc(x.numero)}</span></div></div>
@@ -1439,18 +1447,18 @@ function pintarRegistro(){
   $('reg-n').textContent=`Ventas (${l.length})`;
   if(!l.length){ $('reg-lista').innerHTML='<div class="vacio"><div>No hay ventas con ese filtro.</div></div>'; return; }
   $('reg-lista').innerHTML=l.slice(0,150).map(({x,i})=>{
-    const dev=x.canal==='DEVOLUCION'||x.canal==='CAMBIO';
+    const mul=x.canal==='MULTA', dev=x.canal==='DEVOLUCION'||x.canal==='CAMBIO'||mul;
     return `<div class="pedido ${dev?'listo':''}">
     <div class="ptop">
       <div style="flex:1;min-width:0">
-        <div class="pprod">${esc(x.producto)}${dev?'<span class="chip chip-pend">devolución</span>':''}${x.importacion?'<span class="chip chip-pacho">importación</span>':''}</div>
+        <div class="pprod">${esc(x.producto)}${mul?`<span class="chip chip-multa">multa ${x.multa?esc(cop(x.multa)):''} · la prenda vuelve al remate</span>`:dev?'<span class="chip chip-pend">devolución</span>':''}${x.importacion?'<span class="chip chip-pacho">importación</span>':''}</div>
         <div class="pmeta">${esc(x.nombre||'—')} · ${esc(x.cel||'sin celular')} · ${esc(x.ciudad||'sin ciudad')} · ${fFecha(x.fecha)} · #${esc(x.id)}</div>
         <div class="pmeta">${esc(x.medioPago||'sin medio de pago')}${x.notas?' · '+esc(x.notas):''}${(()=>{ const c=ROL==='jp'&&regCosto(x); return !c?'':c.falta?' · <span class="chip chip-pend">sin costo</span>':c.envioIA?' · <span class="chip chip-ia">envío que puso la IA</span>':''; })()}</div>
         ${ventaUsdLinea(x)}
       </div>
       <div class="pmoney"><b>${ventaB(x)}</b>vendido</div>
     </div>
-    ${regAbierta===x.id?regForm(x,i,dev):`<div class="bt"><button class="btn-fs" onclick="regAbrir(${i})">Corregir</button>${x.archivada?'<span class="pmeta">Archivada: solo se corrige</span>':`${dev?'':`<button class="btn-fs" onclick="regDevolucion(${i})">Marcar devolución</button>`}<button class="btn-fs" onclick="regEliminar(${i})">Eliminar</button>`}</div>`}
+    ${regAbierta===x.id?regForm(x,i,dev):`<div class="bt"><button class="btn-fs" onclick="regAbrir(${i})">Corregir</button>${x.archivada?'<span class="pmeta">Archivada: solo se corrige</span>':`${dev?'':`<button class="btn-fs" onclick="regDevolucion(${i})">Marcar devolución</button>${ROL==='jp'&&RX_CONTRAENTREGA.test(x.medioPago||'')?`<button class="btn-fs" onclick="regMulta(${i})">Marcar multa</button>`:''}`}<button class="btn-fs" onclick="regEliminar(${i})">Eliminar</button>`}</div>`}
   </div>`;}).join('')+(l.length>150?`<div class="vacio">Hay ${l.length-150} más: búscala por nombre, celular o #.</div>`:'');
 }
 // Costos en Registro (Andreu, 2026-11-24): «Corregir» también carga o edita inversión y envío, con la misma regla y
@@ -1488,6 +1496,20 @@ function regGuardar(i){
   Object.assign(x,campos); regAbierta=null; pintarRegistro(); toast('Guardado ✓');
   post({action:'venta_editar',id:x.id,campos}).then(r=>{ if(r.error) throw new Error(r.error); })
     .catch(e=>{ Object.assign(x,antes); pintarRegistro(); toast(`#${x.id} NO se guardó: `+errTxt(e),'err'); });
+}
+// Multa (Andreu, 2026-12-04): contraentrega que el courier devolvió tras varios intentos y nos cobró el domicilio. Solo Juan Pablo.
+// Pide el valor que le dijo el courier; la venta queda en $0 y se pierde el costo de la prenda más la multa.
+const RX_CONTRAENTREGA=/contra ?entrega|cash on delivery|\bcod\b|efectivo/i, MULTA_MAX=500000;
+function regMulta(i){
+  const x=ventasReg[i]; if(!x) return;
+  const t=prompt(`Multa de la contraentrega #${x.id} de ${x.nombre||'este cliente'}.\n\nEscribe lo que te cobró el courier (solo números):`);
+  if(t===null) return;
+  const v=soloNum(t);
+  if(!(v>0&&v<=MULTA_MAX)){ toast(`La multa tiene que ser mayor que cero y hasta ${cop(MULTA_MAX)}`,'err'); return; }
+  if(!confirm(`¿Marcar multa de ${cop(v)} en #${x.id}?\n\nLa venta queda en $0 y se pierde el costo de la prenda más la multa. La prenda vuelve al remate.`)) return;
+  const antes={canal:x.canal,venta:x.venta,multa:x.multa}; Object.assign(x,{canal:'MULTA',venta:0,multa:v}); pintarRegistro(); toast('Multa marcada ✓');
+  post({action:'venta_multa',id:x.id,multa:v}).then(r=>{ if(r.error) throw new Error(r.error); if(r.sinCosto) toast(`#${x.id}: falta cargar la inversión en Costos`,'err'); })
+    .catch(e=>{ Object.assign(x,antes); pintarRegistro(); toast(`#${x.id} NO quedó con multa: `+errTxt(e),'err'); });
 }
 function regDevolucion(i){
   const x=ventasReg[i]; if(!x) return;
