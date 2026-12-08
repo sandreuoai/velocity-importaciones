@@ -390,7 +390,9 @@ button,a,label,select,input,textarea,.tab,.ficha{touch-action:manipulation}
     </div>
 
     <div class="page" id="pg-metricas">
-      <!-- 2026-12-02 (Andreu): Métricas es solo esta gráfica de crecimiento de ventas, página y WhatsApp -->
+      <!-- 2026-12-02 (Andreu): Métricas es la gráfica de crecimiento. 2026-12-08 (Andreu): «pon la deuda en el panel de Juanpa» -->
+      <div class="ct" style="margin:0 0 8px">Tu saldo con Velocity</div>
+      <div class="cards" id="c-deuda" style="margin-bottom:16px"><div class="loading">Cargando...</div></div>
       <div class="chart-card">
         <div class="ct">Crecimiento de ventas</div>
         <div class="filtros" role="group" aria-label="Periodo y canales">
@@ -546,7 +548,7 @@ function salir(){ U=P=''; envios=[]; envCargadoEl=0; envFaltan=undefined; $('app
 let pgActual='envios';
 async function actualizarActual(){
   const b=$('b-act'); b.disabled=true; b.style.opacity='.5';
-  const f={envios:()=>cargarEnvios({forzar:true}),pedir:cargarPedir,rotulos:cargarRotulos,registro:()=>Promise.all([cargarRegistro(),ROL==='jp'&&cargarCostos()]),metricas:()=>crecer(null,true)}[pgActual];
+  const f={envios:()=>cargarEnvios({forzar:true}),pedir:cargarPedir,rotulos:cargarRotulos,registro:()=>Promise.all([cargarRegistro(),ROL==='jp'&&cargarCostos()]),metricas:()=>Promise.all([crecer(null,true),cargarDeuda()])}[pgActual];
   try{ await f(); toast('Actualizado'); }catch(e){ toast('No se pudo actualizar','err'); }
   b.disabled=false; b.style.opacity='';
 }
@@ -559,7 +561,7 @@ function ir(pg,btn){
   if(pg==='pedir') cargarPedir();
   if(pg==='rotulos') cargarRotulos();
   if(pg==='registro'){ cargarRegistro(); if(ROL==='jp') cargarCostos(); }
-  if(pg==='metricas') crecer();
+  if(pg==='metricas'){ crecer(); cargarDeuda(); }
 }
 
 // ============================================================
@@ -1421,7 +1423,7 @@ async function cargarDeuda(){
     if(r.error){ $('c-deuda').innerHTML=`<div class="loading">${esc(r.error)}</div>`; return; }
     const aFavor=r.saldo<0;
     $('c-deuda').innerHTML=`
-      <div class="card" style="border-color:${aFavor?'rgba(74,222,128,.4)':'rgba(221,22,22,.4)'}"><div class="lbl">${aFavor?'✅ Saldo a favor':'💰 Saldo con Juan Pablo'}</div><div class="val ${r.saldo>0?'red':'green'}">${cop(Math.abs(r.saldo))}</div><div class="sub">${aFavor?'Se abonó de más: se descuenta del próximo costo':'Lo que se le debe hoy'}</div></div>
+      <div class="card" style="border-color:${aFavor?'rgba(74,222,128,.4)':'rgba(221,22,22,.4)'}"><div class="lbl">${aFavor?'✅ Te abonaron de más':'💰 Lo que te deben'}</div><div class="val ${r.saldo>0?'red':'green'}">${cop(Math.abs(r.saldo))}</div><div class="sub">${aFavor?'Se descuenta del próximo costo':'Saldo de hoy'}</div></div>
       <div class="card"><div class="lbl">Costo operacional del período</div><div class="val">${cop(r.causada)}</div><div class="sub">${r.liquidadas} pedidos liquidados desde el 1 Jul</div></div>
       <div class="card"><div class="lbl">Abonos que has recibido</div><div class="val green">${cop(r.abonos)}</div><div class="sub">${r.listaAbonos.length} abonos</div></div>
       ${r.contraentregas?`<div class="card"><div class="lbl">Contraentregas</div><div class="val green">${cop(r.contraentregas)}</div><div class="sub">${r.nContraentrega} ventas que cobraste directo: abonan solas</div></div>`:''}
