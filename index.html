@@ -1302,15 +1302,19 @@ async function pedUltimo(){
   $('ped-ultimo').innerHTML=!u?'':u.pdf
     ?`<div class="aviso"><b>Último PDF a Pacho:</b> ${cuando} · ${u.pedidos} pedido${u.pedidos===1?'':'s'}. <button class="btn-ok" onclick="pedMandar()">Mandar a Pacho</button> <button class="btn-fs" onclick="pedLoteBajar()">Bajar ese PDF otra vez</button></div>`
     :u.sueltas?`<div class="aviso"><b>Quitaste ${u.sueltas} prenda${u.sueltas===1?'':'s'} con «Ya se las había pedido»</b> (${cuando}). ¿Fue un error? <button class="btn-fs" onclick="pedDeshacer()">Devolverlas a la lista</button></div>`:'';
+  // 2026-12-09: se precarga el PDF. Si se baja al tocar, el celular ya no cuenta el toque y «Compartir» no abre.
+  if(u&&u.pdf&&!pedPdf) pedLoteBajar(false,true);
 }
-async function pedLoteBajar(compartir){
-  toast('Bajando el PDF...');
+async function pedLoteBajar(compartir,callado){
+  if(!callado) toast('Bajando el PDF...');
   try{
     const r=await get({action:'pacho_ultimo',bajar:true});
-    if(r.error) return toast(r.error,'err');
+    if(r.error) return callado||toast(r.error,'err');
     pedPdf={blob:new Blob([Uint8Array.from(atob(r.pdf),c=>c.charCodeAt(0))],{type:'application/pdf'}),nombre:r.nombre};
-    if(compartir) pedCompartir(); else pedBajar();
-  }catch(e){ toast('No se pudo: '+errTxt(e),'err'); }
+    if(callado) return;
+    // Tras la espera el toque ya venció: se pide otro toque, que sí abre «Compartir» con el PDF.
+    if(compartir) toast('PDF listo: toca «Mandar a Pacho» otra vez'); else pedBajar();
+  }catch(e){ if(!callado) toast('No se pudo: '+errTxt(e),'err'); }
 }
 async function pedDeshacer(){
   if(!pedLote||pedBusy||!confirm(`¿Devolver ${pedLote.sueltas} prenda${pedLote.sueltas===1?'':'s'} a «Por pedir»?\n\nVuelven a la lista para armar el PDF a Pacho.`)) return;
@@ -1417,7 +1421,11 @@ async function pedMandar(){
 async function pedCompartir(){
   const f=new File([pedPdf.blob],pedPdf.nombre,{type:'application/pdf'});
   if(navigator.canShare&&navigator.canShare({files:[f]})){
-    try{ await navigator.share({files:[f],title:pedPdf.nombre}); return; }catch(e){ if(e&&e.name==='AbortError') return; }
+    try{ await navigator.share({files:[f],title:pedPdf.nombre}); return; }
+    catch(e){
+      if(e&&e.name==='AbortError') return;
+      if(e&&e.name==='NotAllowedError') return toast('Toca «Mandar a Pacho» otra vez','err');
+    }
   }
   pedBajar(); window.open(`https://wa.me/${PACHO_WA}`,'_blank','noopener');
   toast('Se bajó el PDF: adjúntalo en el chat de Pacho');
