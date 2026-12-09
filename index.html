@@ -458,7 +458,7 @@ async function get(params){ return post(params); }
 // 2026-12-02: el 502 del CRM (Google falló) se reintenta igual que «ocupado»; huella 96ffaefa6e.
 // 2026-12-03: envio_avisar (OCR de la guía en Drive + Shopify + WhatsApp tras el candado de 15 s) pasaba de 35 s y se
 // cortaba aunque Google siguiera; espera 2 min (Apps Script deja hasta 6). El reintento no repite el WhatsApp. Huella 8d3dc7cdad.
-const SIN_REINTENTO={rot_impreso:1,envio_foto:1,pacho_pedir:1,pacho_deshacer:1}, ESPERA={pacho_pedir:300000,pacho_ultimo:90000,envio_avisar:120000};
+const SIN_REINTENTO={rot_impreso:1,envio_foto:1,pacho_pedir:1,pacho_deshacer:1,pacho_wa:1}, ESPERA={pacho_pedir:300000,pacho_ultimo:90000,envio_avisar:120000};
 // Dentro del CRM metido en el panel de Santiago: la sesión va como token (sin cookies de terceros).
 function VS_TOK(){ try{ return (typeof window!=='undefined'&&window.VS_CRM&&window.top!==window)?localStorage.getItem('vs_tok')||'':''; }catch(e){ return ''; } }
 // Vigía de errores del equipo (2026-11-27): solo dentro del CRM (mismo origen). Lo que el panel le muestra a Juan Pablo o
@@ -762,12 +762,17 @@ function envOrigenBloque(x,i){
     ${pr.length>1?`<div class="bt"><button class="btn-fs" onclick="envOrigen(${i},${esc(JSON.stringify(Object.fromEntries(pr.map(p=>[p.idx,'B']))))})">Todo en bodega</button><button class="btn-fs" onclick="envOrigen(${i},${esc(JSON.stringify(Object.fromEntries(pr.map(p=>[p.idx,'I']))))})">Todo importación</button></div>`:''}
   </div>`;
 }
+// Lista vieja (error c1dc7ad0a6, 2026-12-06): el pedido salió de la lista o avanzó entre la carga y el clic. El servidor
+// rechaza sin perder nada; la pantalla avisa y trae la lista fresca sola, para no dejar la tarjeta vieja.
+function envVieja(err){ return /ya no está en la lista|ya avanzó/i.test(err||''); }
+async function envAvisoVieja(err){ const ok=await cargarEnvios({forzar:true}); toast(ok?String(err).replace(/\s*Recarga la página\.?/i,'')+' · Ya traje la lista actualizada':err,'err'); }
 async function envOrigen(i,origen){
   const x=envios[i]; if(!x||envBusy) return;
   envBusy=true;
+  let vieja=null;
   try{
     const r=await post({action:'envio_origen',id:x.id,origen});
-    if(r.error){ toast(r.error,'err'); }
+    if(r.error){ if(envVieja(r.error)) vieja=r.error; else toast(r.error,'err'); }
     else{
       (x.prendas||[]).forEach(p=>{ if(r.origen[p.idx]) p.origen=r.origen[p.idx]; });
       const antes=x.estado; x.estado=r.estado; x.importacion=r.importacion; if(r.limite) x.limite=r.limite;
@@ -785,6 +790,7 @@ async function envOrigen(i,origen){
     }
   }catch(e){ toast('No se pudo guardar: '+errTxt(e),'err'); }
   envBusy=false; pintarEnvios();
+  if(vieja){ envOrigenAbierto=null; await envAvisoVieja(vieja); }
 }
 
 function envFormulario(x,i){
@@ -839,7 +845,7 @@ async function envGuardar(i,estado,extra){
     // Dos llamadas (2026-11-03: guardar tardaba): primero se guarda y se responde; Shopify, la guía de la foto y el
     // WhatsApp van después, en segundo plano. Un servidor viejo que no conozca «fase» contesta todo junto, como antes.
     const r=await post({action:'envio_estado',id:x.id,estado,fase:'guardar',...(extra||{})});
-    if(r.error){ toast(r.error,'err'); envBusy=false; pintarEnvios(); return; }
+    if(r.error){ envBusy=false; if(envVieja(r.error)){ envForm=null; pintarEnvios(); await envAvisoVieja(r.error); return; } toast(r.error,'err'); pintarEnvios(); return; }
     Object.assign(x,{estado:r.estado,guia:r.guia||'',transportadora:r.transportadora||'',tieneFoto:r.tieneFoto});
     envForm=null; envCacheGuardar();
     if(r.pendiente){
@@ -901,11 +907,13 @@ function envComprimir(file){
 async function envSubirFoto(i,inp){
   const x=envios[i], f=inp.files[0]; if(!x||!f||envBusy) return;
   envBusy=true; toast('Subiendo foto...');
+  let vieja=null;
   try{
     const r=await post({action:'envio_foto',id:x.id,foto:await envComprimir(f)});
-    if(r.error) toast(r.error,'err'); else { x.tieneFoto=true; toast('Foto guardada ✓'); }
+    if(r.error){ if(envVieja(r.error)) vieja=r.error; else toast(r.error,'err'); } else { x.tieneFoto=true; toast('Foto guardada ✓'); }
   }catch(e){ toast('No se pudo subir la foto: '+errTxt(e),'err'); }
   envBusy=false; pintarEnvios();
+  if(vieja) await envAvisoVieja(vieja);
 }
 
 async function envVerFoto(i){
@@ -1292,16 +1300,16 @@ async function pedUltimo(){
   try{ const r=await get({action:'pacho_ultimo'}); pedLote=r&&r.lote; }catch(e){ pedLote=null; }
   const u=pedLote, cuando=u?new Date(u.el).toLocaleString('es-CO',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
   $('ped-ultimo').innerHTML=!u?'':u.pdf
-    ?`<div class="aviso"><b>Último PDF a Pacho:</b> ${cuando} · ${u.pedidos} pedido${u.pedidos===1?'':'s'}. <button class="btn-fs" onclick="pedLoteBajar()">Bajar ese PDF otra vez</button></div>`
+    ?`<div class="aviso"><b>Último PDF a Pacho:</b> ${cuando} · ${u.pedidos} pedido${u.pedidos===1?'':'s'}. <button class="btn-ok" onclick="pedMandar()">Mandar a Pacho por WhatsApp</button> <button class="btn-fs" onclick="pedLoteBajar()">Bajar ese PDF otra vez</button></div>`
     :u.sueltas?`<div class="aviso"><b>Quitaste ${u.sueltas} prenda${u.sueltas===1?'':'s'} con «Ya se las había pedido»</b> (${cuando}). ¿Fue un error? <button class="btn-fs" onclick="pedDeshacer()">Devolverlas a la lista</button></div>`:'';
 }
-async function pedLoteBajar(){
+async function pedLoteBajar(compartir){
   toast('Bajando el PDF...');
   try{
     const r=await get({action:'pacho_ultimo',bajar:true});
     if(r.error) return toast(r.error,'err');
     pedPdf={blob:new Blob([Uint8Array.from(atob(r.pdf),c=>c.charCodeAt(0))],{type:'application/pdf'}),nombre:r.nombre};
-    pedMandar();
+    if(compartir) pedCompartir(); else pedBajar();
   }catch(e){ toast('No se pudo: '+errTxt(e),'err'); }
 }
 async function pedDeshacer(){
@@ -1399,9 +1407,17 @@ async function pedBodega(){
   pedBusy=false; await cargarPedir();
 }
 
-// En el celular abre «Compartir» con el PDF (eliges WhatsApp y a Pacho). Donde no se puede, lo baja y abre su chat.
+// Si el envío por la línea de la tienda falla: en el celular abre «Compartir» con el PDF; donde no se puede, lo baja y abre su chat.
 async function pedMandar(){
-  if(!pedPdf) return;
+  if(pedBusy) return;
+  // 2026-12-09: primero por la línea de WhatsApp de la tienda (el servidor lo manda); si falla, compartir o bajar.
+  pedBusy=true; toast('Mandando por WhatsApp...');
+  try{ const r=await post({action:'pacho_wa'}); pedBusy=false; if(!r.error){ toast(r.mensaje); return; } toast(r.error,'err'); }
+  catch(e){ pedBusy=false; toast('No se pudo: '+errTxt(e),'err'); }
+  if(!pedPdf) return pedLoteBajar(true);
+  pedCompartir();
+}
+async function pedCompartir(){
   const f=new File([pedPdf.blob],pedPdf.nombre,{type:'application/pdf'});
   if(navigator.canShare&&navigator.canShare({files:[f]})){
     try{ await navigator.share({files:[f],title:pedPdf.nombre}); return; }catch(e){ if(e&&e.name==='AbortError') return; }
