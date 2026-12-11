@@ -1359,10 +1359,11 @@ function pintarCostos(){
 async function costoDevolucion(i){
   const x=costos[i]; if(!x||costosBusy) return;
   if(!confirm(`¿El pedido #${x.id} (${x.producto}) es una devolución?\n\nSale de las ventas, de la ganancia y de tu saldo, y ya no pide costo.`)) return;
+  const quedamos=confirm(`¿La prenda del #${x.id} volvió a bodega?\n\nAceptar = sí, nos la quedamos y entra al remate.\nCancelar = no volvió.`);
   // Al instante: sale de la lista y se guarda por detrás; si Google no lo guarda, vuelve a la lista y lo dice.
   costos.splice(i,1); costosContar(); pintarCostos();
   toast('Marcado como devolución ✓');
-  post({action:'costo_devolucion',id:x.id}).then(r=>{ if(r.error) throw new Error(r.error); })
+  post({action:'costo_devolucion',id:x.id,quedamos}).then(r=>{ if(r.error) throw new Error(r.error); })
     .catch(e=>{
       // Ya era cambio (una devolución ya marcada responde ok): no vuelve a la lista.
       if(/ya es una devoluci/.test(errTxt(e))){ toast(`#${x.id} ya era un cambio: no lleva costo`); refrescarCostos(); return; }
@@ -1599,7 +1600,7 @@ function pintarRegistro(){
       </div>
       <div class="pmoney"><b>${ventaB(x)}</b>vendido</div>
     </div>
-    ${regAbierta===x.id?regForm(x,i,dev):`<div class="bt"><button class="btn-fs" onclick="regAbrir(${i})">Corregir</button>${x.archivada?'<span class="pmeta">Archivada: solo se corrige</span>':`${dev?'':`<button class="btn-fs" onclick="regDevolucion(${i})">Marcar devolución</button>${ROL==='jp'&&RX_CONTRAENTREGA.test(x.medioPago||'')?`<button class="btn-fs" onclick="regMulta(${i})">Marcar multa</button>`:''}`}<button class="btn-fs" onclick="regEliminar(${i})">Eliminar</button>`}</div>`}
+    ${regAbierta===x.id?regForm(x,i,dev):`<div class="bt"><button class="btn-fs" onclick="regAbrir(${i})">Corregir</button>${x.archivada?'<span class="pmeta">Archivada: solo se corrige</span>':`${dev?'':`<button class="btn-fs" onclick="regDevolucion(${i})">Marcar devolución</button>${ROL==='jp'&&RX_CONTRAENTREGA.test(x.medioPago||'')?`<button class="btn-fs" onclick="regMulta(${i})">Marcar multa</button>`:''}`}${dev?'':`<button class="btn-fs" onclick="regCancelar(${i})">Cancelar pedido</button>`}<button class="btn-fs" onclick="regEliminar(${i})">Eliminar</button>`}</div>`}
   </div>`;}).join('')+(l.length>150?`<div class="vacio">Hay ${l.length-150} más: búscala por nombre, celular o #.</div>`:'');
 }
 // Costos en Registro (Andreu, 2026-11-24): «Corregir» también carga o edita inversión y envío, con la misma regla y
@@ -1655,13 +1656,26 @@ function regMulta(i){
 function regDevolucion(i){
   const x=ventasReg[i]; if(!x) return;
   if(!confirm(`¿La venta #${x.id} de ${x.nombre||'este cliente'} (${x.producto}) es una devolución?\n\nSale de las ventas.`)) return;
-  const antes=x.canal; x.canal='DEVOLUCION'; pintarRegistro(); toast('Marcada como devolución ✓');
-  post({action:'venta_devolucion',id:x.id}).then(r=>{ if(r.error) throw new Error(r.error); })
+  const quedamos=confirm(`¿La prenda del #${x.id} volvió a bodega?\n\nAceptar = sí, nos la quedamos y entra al remate.\nCancelar = no volvió.`);
+  const antes=x.canal; x.canal='DEVOLUCION'; pintarRegistro(); toast(quedamos?'Devolución ✓ · la prenda entra al remate':'Marcada como devolución ✓');
+  post({action:'venta_devolucion',id:x.id,quedamos}).then(r=>{ if(r.error) throw new Error(r.error); })
     .catch(e=>{ x.canal=antes; pintarRegistro(); toast(`#${x.id} NO quedó como devolución: `+errTxt(e),'err'); });
+}
+// Cancelar (Andreu, 2026-12-11; #1965): el cliente se arrepintió antes del despacho. Cancela en Shopify (repone
+// inventario, le avisa y, si pagó en línea, le devuelve la plata) y la venta sale del registro.
+async function regCancelar(i){
+  const x=ventasReg[i]; if(!x) return;
+  if(!confirm(`¿CANCELAR el pedido #${x.id} de ${x.nombre||'este cliente'} por ${ventaB(x)}?\n\nEs para cuando el cliente se arrepiente antes de que salga. Si es de la página, se cancela también en Shopify y, si pagó en línea, Shopify le devuelve la plata.`)) return;
+  toast('Cancelando...');
+  try{
+    const r=await post({action:'venta_cancelar',id:x.id});
+    if(r.error){ toast(r.error,'err'); return; }
+    ventasReg=ventasReg.filter(v=>v!==x); pintarRegistro(); toast(`#${x.id} cancelado ✓ · ${r.shopify}`);
+  }catch(e){ toast('No se pudo cancelar: '+errTxt(e),'err'); }
 }
 async function regEliminar(i){
   const x=ventasReg[i]; if(!x) return;
-  if(!confirm(`¿ELIMINAR la venta #${x.id} de ${x.nombre||'este cliente'} por ${ventaB(x)}?\n\nEs para una venta que no fue (registrada por error o repetida). Si el cliente la devolvió, usa «Marcar devolución».`)) return;
+  if(!confirm(`¿ELIMINAR la venta #${x.id} de ${x.nombre||'este cliente'} por ${ventaB(x)}?\n\nEs para una venta registrada por error o repetida. Si el cliente se arrepintió, usa «Cancelar pedido»; si la devolvió, «Marcar devolución».`)) return;
   toast('Eliminando...');
   try{
     const r=await post({action:'venta_eliminar',id:x.id});
