@@ -484,7 +484,7 @@ async function get(params){ return post(params); }
 // 2026-12-02: el 502 del CRM (Google falló) se reintenta igual que «ocupado»; huella 96ffaefa6e.
 // 2026-12-03: envio_avisar (OCR de la guía en Drive + Shopify + WhatsApp tras el candado de 15 s) pasaba de 35 s y se
 // cortaba aunque Google siguiera; espera 2 min (Apps Script deja hasta 6). El reintento no repite el WhatsApp. Huella 8d3dc7cdad.
-const SIN_REINTENTO={rot_impreso:1,envio_foto:1,pacho_pedir:1,pacho_deshacer:1,pacho_wa:1}, ESPERA={pacho_pedir:300000,pacho_ultimo:90000,envio_avisar:120000};
+const SIN_REINTENTO={rot_impreso:1,envio_foto:1,pacho_pedir:1,pacho_deshacer:1,pacho_wa:1}, ESPERA={pacho_pedir:300000,pacho_ultimo:90000,envio_avisar:120000,envio_estado:120000};
 // Dentro del CRM metido en el panel de Santiago: la sesión va como token (sin cookies de terceros).
 function VS_TOK(){ try{ return (typeof window!=='undefined'&&window.VS_CRM&&window.top!==window)?localStorage.getItem('vs_tok')||'':''; }catch(e){ return ''; } }
 // Vigía de errores del equipo (2026-11-27): solo dentro del CRM (mismo origen). Lo que el panel le muestra a Juan Pablo o
