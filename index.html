@@ -418,7 +418,8 @@ button,a,label,select,input,textarea,.tab,.ficha{touch-action:manipulation}
     <div class="page" id="pg-metricas">
       <!-- 2026-12-02 (Andreu): Métricas es la gráfica de crecimiento. 2026-12-08 (Andreu): «pon la deuda en el panel de Juanpa» -->
       <div class="ct" style="margin:0 0 8px">Tu saldo con Velocity</div>
-      <div class="cards" id="c-deuda" style="margin-bottom:16px"><div class="loading">Cargando...</div></div>
+      <div class="cards" id="c-deuda" style="margin-bottom:10px"><div class="loading">Cargando...</div></div>
+      <div id="c-abonos" style="margin-bottom:16px"></div>
       <div class="chart-card">
         <div class="ct">Crecimiento de ventas</div>
         <div class="filtros" role="group" aria-label="Periodo y canales">
@@ -1554,7 +1555,10 @@ function pedBajar(){
 async function cargarDeuda(){
   try{
     const r=await get({action:'deuda'});
-    if(r.error){ $('c-deuda').innerHTML=`<div class="loading">${esc(r.error)}</div>`; return; }
+    if(r.error){ $('c-deuda').innerHTML=`<div class="loading">${esc(r.error)}</div>`; $('c-abonos').innerHTML=''; return; }
+    // 2026-12-15 (Andreu): el detalle de los abonos, cerrado; Juan Pablo lo abre si quiere verlo.
+    const la=r.listaAbonos||[], abierto=!!document.querySelector('#c-abonos details[open]');
+    $('c-abonos').innerHTML=la.length?`<details class="mas" ${abierto?'open':''}><summary>Ver los ${la.length} abonos</summary><div class="mas-c">${la.map(a=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)"><span>${esc(fFecha(a.fecha))} ${esc((a.fecha||'').slice(0,4))}</span><b style="color:var(--green)">${cop(a.valor)}</b></div>`).join('')}<div style="display:flex;justify-content:space-between;gap:12px;padding:10px 0 0"><span>Total</span><b style="color:var(--green)">${cop(r.abonos)}</b></div></div></details>`:'';
     const aFavor=r.saldo<0;
     $('c-deuda').innerHTML=`
       <div class="card" style="border-color:${aFavor?'rgba(74,222,128,.4)':'rgba(221,22,22,.4)'}"><div class="lbl">${aFavor?'✅ Te abonaron de más':'💰 Lo que te deben'}</div><div class="val ${r.saldo>0?'red':'green'}">${cop(Math.abs(r.saldo))}</div><div class="sub">${aFavor?'Se descuenta del próximo costo':'Saldo de hoy'}</div></div>
