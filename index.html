@@ -291,6 +291,7 @@ button,a,label,select,input,textarea,.tab,.ficha{touch-action:manipulation}
   .rotulo .marca .cobrar small{display:block;font-size:1.05cqw;font-weight:900;letter-spacing:.2px}
   .rotulo .fila2{display:flex;gap:2cqw}.rotulo .fila2>.campo{flex:1;min-width:0}
 }
+.marquilla{border-left:4px solid var(--amber,#f5a524);background:rgba(245,165,36,.12);border-radius:10px;padding:10px 12px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;font-size:15px}
 </style>
 </head>
 <body>
@@ -324,6 +325,7 @@ button,a,label,select,input,textarea,.tab,.ficha{touch-action:manipulation}
       <p class="pista"><b>Aquí avanzas cada pedido hasta que le llega al cliente.</b> Cada venta nueva llega en «Mirar si hay en bodega»: busca cada prenda y márcala. Desde «Para despachar», cada cambio le avisa al cliente por WhatsApp</p>
       <div id="pendientes"></div>
       <div id="env-aviso"></div>
+      <div id="ped-alertas" aria-live="polite"></div>
       <div class="fichas" id="env-fichas" role="tablist" aria-label="Filtrar por estado"></div>
       <input type="search" class="search" id="env-q" placeholder="Buscar cliente, producto, celular o guía..." oninput="envBuscar()" style="margin-bottom:10px"/>
       <div class="hdr hdr-fila">
@@ -788,7 +790,7 @@ function pintarEnvios(){
   $('env-fichas').innerHTML=Object.keys(envNombre).map(chip).join('');
   const q=($('env-q').value||'').toLowerCase().trim();
   let l=q?envios:envios.filter(x=>envGrupo[envF].includes(x.estado));   // la búsqueda mira todos los estados
-  if(q) l=l.filter(x=>[x.persona,x.producto,x.numero,x.guia,x.id,x.shopify&&x.shopify.pedido].some(v=>String(v||'').toLowerCase().includes(q)));
+  if(q) l=l.filter(x=>[x.persona,x.producto,x.numero,x.guia,x.id,x.shopifyPedido,x.shopify&&x.shopify.pedido].some(v=>String(v||'').toLowerCase().includes(q)));
   l=ordenar(l,$('env-orden').value);
   $('env-n').firstChild.textContent=(q?'Resultados':envNombre[envF])+` (${l.length}) `;
   if(!l.length){ $('env-lista').innerHTML=`<div class="vacio"><div class="big">✅</div><div>${q?'Ningún pedido coincide.':'No hay pedidos aquí.'}</div></div>`; return; }
@@ -842,14 +844,86 @@ function envTarjeta(x,i){
       ${guia}${privada}${foto}
     </div></div>
     <div class="pctrl">
-      ${aviso}${wa}${origen}
+      ${aviso}${wa}${pedAlertaTarjeta(x)}${origen}
       ${x.estado==='POR REVISAR'?'':`<select class="sel" aria-label="Estado del pedido" onchange="envCambiar(${i},this)" ${envBusy?'disabled':''}>
         ${EST_ENV.filter(([v])=>!EST_AUTO.includes(v)||v===x.estado).map(([v,t])=>`<option value="${v}"${x.estado===v?' selected':''}${EST_AUTO.includes(v)?' disabled':''}>${t}</option>`).join('')}
       </select>`}
       ${form}
+      ${envDatos===x.id?envDatosForm(x,i):pedPuede?`<div class="bt"><button class="btn-fs" onclick="pedAlertar(${i})">Dejar alerta</button></div>`:`<div class="bt"><button class="btn-fs" onclick="envDatos='${esc(x.id)}';pintarEnvios()">Editar datos</button>${['DESPACHADO','ENTREGADO'].includes(x.estado)?'':`<button class="btn-fs" onclick="envCancelar(${i})">Cancelar pedido</button>`}</div>`}
     </div>
   </div>`;
 }
+
+// Editar los datos de entrega y cancelar sin salir de Envíos (Andreu, 2026-12-17). Lo archivado también: aquí sigue vivo.
+const ENV_DATOS=[['persona','nombre','Cliente'],['numero','cel','Celular'],['direccion','direccion','Dirección'],['ciudad','ciudad','Ciudad, departamento']];   // la cédula se corrige en Registro: no viaja a Envíos
+let envDatos=null;
+function envDatosForm(x,i){
+  return `<div class="env-form">${['DESPACHADO','ENTREGADO'].includes(x.estado)?'<div class="aviso" style="margin:0">Este pedido ya salió. Cámbialo aquí y avísale también a la transportadora</div>':''}
+    ${ENV_DATOS.map(([k,c,t])=>`<label class="chk" style="flex-direction:column;align-items:stretch;gap:4px;min-height:0">${t}<input class="obs" id="ed-${c}" ${c==='cel'?'inputmode="numeric"':''} value="${esc(x[k]||'')}"></label>`).join('')}
+    <div class="bt"><button class="btn-ok" onclick="envDatosGuardar(${i},this)">Guardar</button><button class="btn-fs" onclick="envDatos=null;pintarEnvios()">Volver</button></div></div>`;
+}
+async function envDatosGuardar(i,b){
+  const x=envios[i]; if(!x||envBusy) return;
+  const campos={}; ENV_DATOS.forEach(([k,c])=>{ const v=$('ed-'+c).value.trim(); if(v!==String(x[k]||'')) campos[c]=v; });
+  if(!Object.keys(campos).length){ envDatos=null; pintarEnvios(); return; }
+  if('direccion' in campos&&!campos.direccion||'nombre' in campos&&!campos.nombre){ toast('El cliente y la dirección no pueden quedar vacíos','err'); return; }
+  envBusy=true; b.disabled=true; b.textContent='Guardando…';
+  try{
+    const r=await post({action:'venta_editar',id:x.id,campos});
+    if(r.error) toast(r.error,'err');
+    else{
+      ENV_DATOS.forEach(([k,c])=>{ if(c in campos) x[k]=campos[c]; }); envDatos=null; envCacheGuardar();
+      const s=r.shopify||{};
+      toast(s.aplica&&!s.ok?`Guardado aquí ✓ En Shopify no cambió: ${s.mensaje}`:x.estado==='POR DESPACHAR'?'Guardado ✓ Si ya imprimiste el rótulo, imprímelo otra vez':'Guardado ✓',s.aplica&&!s.ok?'err':'ok');
+      pedResolver(x,true);
+    }
+  }catch(e){ toast('No se pudo guardar: '+errTxt(e),'err'); }
+  envBusy=false; pintarEnvios();
+}
+async function envCancelar(i){
+  const x=envios[i]; if(!x||envBusy) return;
+  if(!confirm(`¿CANCELAR el ${numPed(x)} de ${x.persona||'este cliente'}?\n\nEs para lo que ya no se va a despachar. Si es de la página, se cancela también en Shopify, le avisa al cliente y, si pagó en línea, le devuelve la plata.`)) return;
+  envBusy=true; toast('Cancelando…');
+  try{
+    const r=await post({action:'venta_cancelar',id:x.id});
+    if(r.error) toast(r.error,'err');
+    else{ envios=envios.filter(v=>v!==x); envCacheGuardar(); toast(`Pedido ${x.id} cancelado ✓ · ${r.shopify}`); pedResolver(x,true); }
+  }catch(e){ toast('No se pudo cancelar: '+errTxt(e),'err'); }
+  envBusy=false; pintarEnvios();
+}
+
+// Alertas de Andreu sobre un pedido (2026-12-17: «que salga a ellos como una marquilla para que vayan a ese pedido»). Viven en el CRM.
+let pedAlertas=[], pedPuede=false;
+const pedEs=(a,x)=>{ const n=v=>String(v||'').replace(/\D/g,''); return !!n(a.pedido)&&(String(a.pedido).startsWith('#')?n(x.shopifyPedido||(x.shopify&&x.shopify.pedido))===n(a.pedido):String(x.id)===String(a.pedido)); };
+async function pedApi(body){
+  const r=await fetch('/api/pedido_alertas',{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(VS_TOK()?{Authorization:'Bearer '+VS_TOK()}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error||'No se pudo'); return j;
+}
+async function pedCargar(){
+  if(!window.VS_CRM) return;
+  try{ const d=await pedApi(); pedAlertas=d.alertas; pedPuede=d.puede; pedPintar(); if(envios.length&&!envBusy&&!envDatos&&!envForm) pintarEnvios(); }catch(e){}
+}
+function pedPintar(){
+  $('ped-alertas').innerHTML=(pedPuede?'<div class="bt" style="margin-bottom:10px"><button class="btn-fs" onclick="pedAlertar()">Dejar alerta en un pedido</button></div>':'')
+    +pedAlertas.map(a=>`<div class="marquilla"><div><b>Pedido ${esc(a.pedido)}</b> ${esc(a.texto)}</div><div class="bt"><button class="btn-ok" onclick="pedIr(${a.id})">Ir al pedido</button><button class="btn-fs" onclick="pedHecha(${a.id})">Ya quedó</button></div></div>`).join('');
+}
+function pedAlertaTarjeta(x){ const l=pedAlertas.filter(a=>pedEs(a,x)); return l.map(a=>`<div class="marquilla"><div><b>Andreu:</b> ${esc(a.texto)}</div><div class="bt"><button class="btn-fs" onclick="pedHecha(${a.id})">Ya quedó</button></div></div>`).join(''); }
+async function pedAlertar(i){
+  const x=envios[i], n=x?(x.shopifyPedido||x.id):(prompt('¿Qué pedido? El de la tienda va con # (#1786); el de la hoja, solo el número (1273)')||'').trim();
+  if(!n) return;
+  const t=(prompt(`¿Qué tienen que hacer con el pedido ${n}?`)||'').trim(); if(!t) return;
+  try{ const r=await pedApi({pedido:String(n),texto:t}); toast(r.sinAlertas&&r.sinAlertas.length?`Alerta puesta ✓ ${r.sinAlertas.join(' y ')} no tiene activas las alertas del celular: la ve al abrir Operación`:'Alerta puesta ✓'); await pedCargar(); pintarEnvios(); }catch(e){ toast(e.message,'err'); }
+}
+async function pedHecha(id,callado){ try{ await pedApi({hecha:id}); pedAlertas=pedAlertas.filter(a=>a.id!==id); pedPintar(); pintarEnvios(); if(!callado) toast('Listo ✓'); }catch(e){ toast(e.message,'err'); } }
+function pedResolver(x,callado){ pedAlertas.filter(a=>pedEs(a,x)).forEach(a=>pedHecha(a.id,callado)); }
+function pedIr(id){
+  const a=pedAlertas.find(v=>v.id===id); if(!a) return;
+  const x=envios.find(v=>pedEs(a,v));
+  if(!x){ toast('Ese pedido no está en Envíos. Búscalo en Registro','err'); return; }
+  envF=Object.keys(envGrupo).find(k=>envGrupo[k].includes(x.estado))||envF;
+  $('env-q').value=String(x.shopifyPedido||x.id); envDatos=pedPuede?null:x.id; pintarEnvios(); $('env-lista').scrollIntoView({behavior:'smooth',block:'start'});
+}
+if(typeof window!=='undefined'&&window.VS_CRM){ setTimeout(pedCargar,800); setInterval(()=>{ if(!document.hidden) pedCargar(); },60000); }
 
 // Bodega o importación, prenda por prenda (Andreu, 2026-10-22): la regla de la página no siempre acierta.
 // Con todas marcadas el pedido se mueve solo: todo en bodega → Por preparar; alguna de importación → Pedir a Pacho.
@@ -1604,7 +1678,7 @@ function pintarRegistro(){
       </div>
       <div class="pmoney"><b>${ventaB(x)}</b>vendido</div>
     </div>
-    ${regAbierta===x.id?regForm(x,i,dev):`<div class="bt"><button class="btn-fs" onclick="regAbrir(${i})">Corregir</button>${x.archivada?'<span class="pmeta">Archivada: solo se corrige</span>':`${dev?'':`<button class="btn-fs" onclick="regDevolucion(${i})">Marcar devolución</button>${ROL==='jp'&&RX_CONTRAENTREGA.test(x.medioPago||'')?`<button class="btn-fs" onclick="regMulta(${i})">Marcar multa</button>`:''}`}${dev?'':`<button class="btn-fs" onclick="regCancelar(${i})">Cancelar pedido</button>`}<button class="btn-fs" onclick="regEliminar(${i})">Eliminar</button>`}</div>`}
+    ${regAbierta===x.id?regForm(x,i,dev):`<div class="bt"><button class="btn-fs" onclick="regAbrir(${i})">Corregir</button>${x.archivada?'<span class="pmeta">Archivada: se corrige aquí; si no ha salido, se cancela en Envíos</span>':`${dev?'':`<button class="btn-fs" onclick="regDevolucion(${i})">Marcar devolución</button>${ROL==='jp'&&RX_CONTRAENTREGA.test(x.medioPago||'')?`<button class="btn-fs" onclick="regMulta(${i})">Marcar multa</button>`:''}`}${dev?'':`<button class="btn-fs" onclick="regCancelar(${i})">Cancelar pedido</button>`}<button class="btn-fs" onclick="regEliminar(${i})">Eliminar</button>`}</div>`}
   </div>`;}).join('')+(l.length>150?`<div class="vacio">Hay ${l.length-150} más: búscala por nombre, celular o #.</div>`:'');
 }
 // Costos en Registro (Andreu, 2026-11-24): «Corregir» también carga o edita inversión y envío, con la misma regla y
