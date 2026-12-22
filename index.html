@@ -811,7 +811,33 @@ function plazoChip(limite,estado){
 
 // Contraentrega (Dueño, 2026-12-04): si se va sin avisar que se cobra, el cliente deshonesto no paga. Texto + ícono, no solo color.
 // El envío de contraentrega va aparte y lo cobra la transportadora (Bogotá $10.000, intermedias $20.000, alejadas $25.000): no está en la hoja.
-function chipCobro(x){
+// Pago mixto (Andreu, 2026-12-21): mitad antes por Bre-B o Mercado Pago, mitad al recibir. Sin anticipo no sale.
+function chipMixto(x,i){
+  const m=x&&x.mixto; if(!m) return null;
+  if(m.estado==='pagado') return `<span class="chip chip-cobro" role="status">💵 Pago mixto · anticipo ${esc(cop(m.anticipo))}${m.medio?' por '+esc(m.medio):''} · cobrar ${esc(cop(m.resto))}</span>`;
+  return `<span class="chip chip-err" role="status">⏳ Pago mixto · falta el anticipo de ${esc(cop(m.anticipo))}: no lo despaches</span>`
+    +(i!=null?`<button class="btn-fs" style="min-height:44px" onclick="anticipoRecibido(${i})">Anticipo recibido</button>`:'');
+}
+async function anticipoRecibido(i){
+  const x=envios[i]; if(!x||!x.mixto||envBusy) return;
+  const t=prompt(`Anticipo del #${x.id} de ${x.persona||'este cliente'}.\n\n¿Por dónde pagó?\n1. Llave Bre-B\n2. Mercado Pago (enlace)\n\nEscribe el número o el medio:`);
+  if(t===null) return;
+  const v=String(t).trim(), medio=v==='1'?'Bre-B':v==='2'?'Mercado Pago':v.slice(0,40);
+  if(!medio){ toast('Falta el medio de pago','err'); return; }
+  const vt=prompt(`¿Cuánto pagó? (la mitad es ${cop(x.mixto.anticipo)})`,String(x.mixto.anticipo));
+  if(vt===null) return;
+  const valor=soloNum(vt);
+  if(!(valor>0&&valor<(x.mixto.anticipo+x.mixto.resto))){ toast('El anticipo tiene que ser mayor que cero y menor que la venta','err'); return; }
+  envBusy=true; toast('Guardando anticipo...');
+  try{
+    const r=await post({action:'anticipo_pagado',id:x.id,medio,valor});
+    if(r.error) toast(r.error,'err');
+    else{ x.mixto={estado:'pagado',anticipo:valor,resto:r.cobra,medio}; x.cobro=r.cobra; envCacheGuardar(); toast(`Anticipo ✓ · el courier cobra ${cop(r.cobra)} · ${r.shopify||''}`); }
+  }catch(e){ toast('No se guardó el anticipo: '+errTxt(e),'err'); }
+  envBusy=false; pintarEnvios();
+}
+function chipCobro(x,i){
+  const cm=chipMixto(x,i); if(cm!==null) return cm;
   if(!x||!x.cobrar) return '';
   return `<span class="chip chip-cobro" role="status">💵 Contraentrega · cobrar ${x.cobro?esc(cop(x.cobro))+' + envío':'el valor del pedido (pago mixto: confirma cuánto) + envío'}</span>`;
 }
@@ -819,7 +845,7 @@ function envClase(e){ return ['POR PEDIR','EN CHINA','EN CAMINO','PAUSADO'].incl
 
 function envTarjeta(x,i){
   const s=x.shopify;
-  const chips=chipCobro(x)
+  const chips=chipCobro(x,i)
     +`<span class="chip ${x.canal==='SHOPIFY'?'chip-shop':'chip-ok'}">${x.canal==='SHOPIFY'?'Página':'WhatsApp'}</span>`
     +(x.importacion?`<span class="chip chip-pacho">${x.estado==='POR PEDIR'?'importación: toca pedirla a Pacho':'importación'}</span>`
       :(x.prendas||[]).length&&(x.prendas||[]).every(p=>p.origen==='B')?'<span class="chip chip-ok">en bodega</span>':'')
@@ -1025,6 +1051,10 @@ async function envDespachar(i){
 async function envGuardar(i,estado,extra){
   const x=envios[i]; if(!x||envBusy) return;
   // Contraentrega (Andreu, 2026-12-04): si el courier entrega sin cobrar, se pierde la plata. Antes de despachar se confirma.
+  if(estado==='DESPACHADO'&&x.estado!=='DESPACHADO'&&x.mixto&&x.mixto.estado==='pendiente'){
+    if(!confirm(`#${x.id} es PAGO MIXTO y NO ha pagado el anticipo de ${cop(x.mixto.anticipo)}.\n\nLo normal es esperar el anticipo. ¿Sale igual? (el courier cobra el total: ${cop(x.cobro||(x.mixto.anticipo+x.mixto.resto))})`)) return;
+    extra=Object.assign({},extra||{},{sinAnticipo:true});
+  }
   if(estado==='DESPACHADO'&&x.estado!=='DESPACHADO'&&x.cobrar&&!confirm(`#${x.id} es CONTRAENTREGA: el courier debe cobrar ${x.cobro?cop(x.cobro):'el valor del pedido'} al entregar.\n\n¿La guía y el rótulo dicen «Al cobro (contraentrega)»?`)) return;
   envBusy=true; toast('Guardando...');
   // Si el primer intento sí guardó y se perdió la respuesta, el reintento contesta antes=estado nuevo: se usa el de antes.
