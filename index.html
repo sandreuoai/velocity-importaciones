@@ -883,9 +883,10 @@ async function envDatosGuardar(i,b){
 async function envCancelar(i){
   const x=envios[i]; if(!x||envBusy) return;
   if(!confirm(`¿CANCELAR el ${numPed(x)} de ${x.persona||'este cliente'}?\n\nEs para lo que ya no se va a despachar. Si es de la página, se cancela también en Shopify, le avisa al cliente y, si pagó en línea, le devuelve la plata.`)) return;
+  const motivo=pedirMotivo('se cancela');
   envBusy=true; toast('Cancelando…');
   try{
-    const r=await post({action:'venta_cancelar',id:x.id});
+    const r=await post({action:'venta_cancelar',id:x.id,motivo});
     if(r.error) toast(r.error,'err');
     else{ envios=envios.filter(v=>v!==x); envCacheGuardar(); toast(`Pedido ${x.id} cancelado ✓ · ${r.shopify}`); pedResolver(x,true); }
   }catch(e){ toast('No se pudo cancelar: '+errTxt(e),'err'); }
@@ -1436,9 +1437,10 @@ async function costoDevolucion(i){
   if(!confirm(`¿El pedido #${x.id} (${x.producto}) es una devolución?\n\nSale de las ventas, de la ganancia y de tu saldo, y ya no pide costo.`)) return;
   const quedamos=confirm(`¿La prenda del #${x.id} volvió a bodega?\n\nAceptar = sí, nos la quedamos y entra al remate.\nCancelar = no volvió.`);
   // Al instante: sale de la lista y se guarda por detrás; si Google no lo guarda, vuelve a la lista y lo dice.
+  const motivo=pedirMotivo('la devolvió');
   costos.splice(i,1); costosContar(); pintarCostos();
   toast('Marcado como devolución ✓');
-  post({action:'costo_devolucion',id:x.id,quedamos}).then(r=>{ if(r.error) throw new Error(r.error); })
+  post({action:'costo_devolucion',id:x.id,quedamos,motivo}).then(r=>{ if(r.error) throw new Error(r.error); })
     .catch(e=>{
       // Ya era cambio (una devolución ya marcada responde ok): no vuelve a la lista.
       if(/ya es una devoluci/.test(errTxt(e))){ toast(`#${x.id} ya era un cambio: no lleva costo`); refrescarCostos(); return; }
@@ -1720,6 +1722,13 @@ function regGuardar(i){
 // Multa (Andreu, 2026-12-04): contraentrega que el courier devolvió tras varios intentos y nos cobró el domicilio. Solo Juan Pablo.
 // Pide el valor que le dijo el courier; la venta queda en $0 y se pierde el costo de la prenda más la multa.
 const RX_CONTRAENTREGA=/contra ?entrega|cash on delivery|\bcod\b|efectivo/i, MULTA_MAX=500000;
+// Motivo opcional (Andreu, 2026-12-21): un número de la lista o el motivo escrito; vacío o Cancelar = sin motivo, la acción sigue igual.
+const MOTIVOS=['Talla','No apareció o no contestó','Se arrepintió','Demora en la entrega','Calidad o defecto','Error nuestro (talla, producto o dirección)','Otro'];
+function pedirMotivo(que){
+  const t=prompt(`¿Por qué ${que}? (opcional)\n\n`+MOTIVOS.map((m,k)=>`${k+1}. ${m}`).join('\n')+'\n\nEscribe el número o el motivo. Vacío = sin motivo');
+  const v=String(t||'').trim(), n=/^\d+$/.test(v)?Number(v):0;
+  return n>=1&&n<=MOTIVOS.length?MOTIVOS[n-1]:v.slice(0,160);
+}
 function regMulta(i){
   const x=ventasReg[i]; if(!x) return;
   const t=prompt(`Multa de la contraentrega #${x.id} de ${x.nombre||'este cliente'}.\n\nEscribe lo que te cobró el courier (solo números):`);
@@ -1727,16 +1736,18 @@ function regMulta(i){
   const v=soloNum(t);
   if(!(v>0&&v<=MULTA_MAX)){ toast(`La multa tiene que ser mayor que cero y hasta ${cop(MULTA_MAX)}`,'err'); return; }
   if(!confirm(`¿Marcar multa de ${cop(v)} en #${x.id}?\n\nLa venta queda en $0 y se pierde el costo de la prenda más la multa. La prenda vuelve al remate.`)) return;
+  const motivo=pedirMotivo('no se entregó');
   const antes={canal:x.canal,venta:x.venta,multa:x.multa}; Object.assign(x,{canal:'MULTA',venta:0,multa:v}); pintarRegistro(); toast('Multa marcada ✓');
-  post({action:'venta_multa',id:x.id,multa:v}).then(r=>{ if(r.error) throw new Error(r.error); if(r.sinCosto) toast(`#${x.id}: falta cargar la inversión en Costos`,'err'); })
+  post({action:'venta_multa',id:x.id,multa:v,motivo}).then(r=>{ if(r.error) throw new Error(r.error); if(r.sinCosto) toast(`#${x.id}: falta cargar la inversión en Costos`,'err'); })
     .catch(e=>{ Object.assign(x,antes); pintarRegistro(); toast(`#${x.id} NO quedó con multa: `+errTxt(e),'err'); });
 }
 function regDevolucion(i){
   const x=ventasReg[i]; if(!x) return;
   if(!confirm(`¿La venta #${x.id} de ${x.nombre||'este cliente'} (${x.producto}) es una devolución?\n\nSale de las ventas.`)) return;
   const quedamos=confirm(`¿La prenda del #${x.id} volvió a bodega?\n\nAceptar = sí, nos la quedamos y entra al remate.\nCancelar = no volvió.`);
+  const motivo=pedirMotivo('la devolvió');
   const antes=x.canal; x.canal='DEVOLUCION'; pintarRegistro(); toast(quedamos?'Devolución ✓ · la prenda entra al remate':'Marcada como devolución ✓');
-  post({action:'venta_devolucion',id:x.id,quedamos}).then(r=>{ if(r.error) throw new Error(r.error); })
+  post({action:'venta_devolucion',id:x.id,quedamos,motivo}).then(r=>{ if(r.error) throw new Error(r.error); })
     .catch(e=>{ x.canal=antes; pintarRegistro(); toast(`#${x.id} NO quedó como devolución: `+errTxt(e),'err'); });
 }
 // Cancelar (Andreu, 2026-12-11; #1965): el cliente se arrepintió antes del despacho. Cancela en Shopify (repone
@@ -1744,9 +1755,10 @@ function regDevolucion(i){
 async function regCancelar(i){
   const x=ventasReg[i]; if(!x) return;
   if(!confirm(`¿CANCELAR el pedido #${x.id} de ${x.nombre||'este cliente'} por ${ventaB(x)}?\n\nEs para cuando el cliente se arrepiente antes de que salga. Si es de la página, se cancela también en Shopify y, si pagó en línea, Shopify le devuelve la plata.`)) return;
+  const motivo=pedirMotivo('se cancela');
   toast('Cancelando...');
   try{
-    const r=await post({action:'venta_cancelar',id:x.id});
+    const r=await post({action:'venta_cancelar',id:x.id,motivo});
     if(r.error){ toast(r.error,'err'); return; }
     ventasReg=ventasReg.filter(v=>v!==x); pintarRegistro(); toast(`#${x.id} cancelado ✓ · ${r.shopify}`);
   }catch(e){ toast('No se pudo cancelar: '+errTxt(e),'err'); }
