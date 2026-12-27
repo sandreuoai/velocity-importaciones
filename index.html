@@ -81,6 +81,7 @@ main{padding:14px 16px 24px;max-width:1300px;margin:0 auto}
 .pedido.hecho{border-left:3px solid var(--border-strong);opacity:.92}
 .ptop{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
 .pprod{font-size:15px;font-weight:600;line-height:1.35}
+.coach-op{position:fixed;z-index:60;background:#f5f5f2;color:#0d0f13;border-radius:12px;padding:12px 14px;font-size:15px;line-height:1.35;box-shadow:0 6px 24px rgba(0,0,0,.5)}.coach-op button{display:block;margin-top:8px;border:0;background:#0d0f13;color:#fff;border-radius:99px;min-height:40px;padding:0 16px}
 .pista{font-size:13px;color:var(--muted);margin:0 0 12px;line-height:1.4}
 .pmeta{font-size:13px;color:var(--muted);margin-top:3px}
 .pmoney{font-size:13px;color:var(--muted)}
@@ -487,6 +488,9 @@ async function get(params){ return post(params); }
 // 2026-12-02: el 502 del CRM (Google falló) se reintenta igual que «ocupado»; huella 96ffaefa6e.
 // 2026-12-03: envio_avisar (OCR de la guía en Drive + Shopify + WhatsApp tras el candado de 15 s) pasaba de 35 s y se
 // cortaba aunque Google siguiera; espera 2 min (Apps Script deja hasta 6). El reintento no repite el WhatsApp. Huella 8d3dc7cdad.
+const YA_HECHO={venta_cancelar:1,venta_eliminar:1};
+// 2026-12-23 huella 8e89f1e05c: la venta se eliminó o canceló y la lista quedó vieja
+const VENTA_IDA=/ya no está en (Despachos|la lista)/;
 const SIN_REINTENTO={rot_impreso:1,envio_foto:1,pacho_pedir:1,pacho_deshacer:1,pacho_wa:1}, ESPERA={pacho_pedir:300000,pacho_ultimo:90000,envio_avisar:120000,envio_estado:120000};
 // Dentro del CRM metido en el panel de Santiago: la sesión va como token (sin cookies de terceros).
 function VS_TOK(){ try{ return (typeof window!=='undefined'&&window.VS_CRM&&window.top!==window)?localStorage.getItem('vs_tok')||'':''; }catch(e){ return ''; } }
@@ -514,8 +518,12 @@ async function post(body){
       const txt=await r.text();
       let j; try{ j=JSON.parse(txt); }catch(e){ ultimo=new Error('Google respondió con un error'); continue; }
       if(j&&j.error&&(/ocupado/i.test(j.error)||r.status===502||j.error==='Google no respondió')&&k<intentos-1){ ultimo=new Error(j.error); continue; }
+      // Error 1e84c70f03 (2026-12-19, #2044): la 1.ª llamada canceló en Shopify y sacó la venta, la respuesta se perdió y el
+      // reintento dijo «ya no está». En un reintento de cancelar o eliminar, «ya no está» = quedó hecho en el primero.
+      if(k&&YA_HECHO[body.action]&&j&&/ya no está en Despachos/.test(j.error||'')) return {ok:true,id:body.id,shopify:'quedó listo en el primer intento'};
       // Un cambio no lleva costo: ese rechazo lo maneja la pantalla de Costos, no es un error del equipo.
-      const esperado=/^costo_(guardar|devolucion)$/.test(body.action)&&/ya es una devoluci/.test(j&&j.error||'');
+      const esperado=/^costo_(guardar|devolucion)$/.test(body.action)&&/ya es una devoluci/.test(j&&j.error||'')
+        ||/^(costo_guardar|envio_origen)$/.test(body.action)&&VENTA_IDA.test(j&&j.error||'');
       if(j&&j.error&&body.action!=='login'&&!esperado) vsErr('api',body.action,j.error,r.status);
       return j;
     }catch(e){ ultimo=new Error(!navigator.onLine?'Sin internet en este aparato':e.name==='AbortError'?'Google tardó demasiado':'Google no respondió'); }
@@ -671,12 +679,12 @@ function ir(pg,btn){
   document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
   $('pg-'+pg).classList.add('active'); btn.classList.add('active');
-  if(pg==='envios') cargarEnvios();
+  if(pg==='envios'){ cargarEnvios(); usoOper('envios'); }
   if(pg==='pedir') cargarPedir();
   if(pg==='rotulos') cargarRotulos();
   if(pg==='registro'){ cargarRegistro(); if(ROL==='jp') cargarCostos(); }
   if(pg==='metricas'){ crecer(); cargarDeuda(); }
-  if(pg==='inventario') cargarInventario();
+  if(pg==='inventario'){ cargarInventario(); usoOper('inventario'); }
 }
 
 // ============================================================
@@ -844,6 +852,7 @@ function chipCobro(x,i){
 function envClase(e){ return ['POR PEDIR','EN CHINA','EN CAMINO','PAUSADO'].includes(e)?'env-espera':e==='POR DESPACHAR'?'env-despachar':e==='POR REVISAR'?'env-hacer':'env-ok'; }
 
 function envTarjeta(x,i){
+  if(x.idMalo) return `<div class="pedido ${envClase(x.estado)}"><div class="ptop"><div style="flex:1;min-width:0"><div class="pprod">${esc(rotItems(x.producto).join(' · ')||'(sin producto)')}</div><div class="pmeta">${esc(x.persona||'—')} · ${esc(x.ciudad||'sin ciudad')}</div></div></div><div class="pctrl"><div class="aviso" style="margin:0">Este pedido tiene el ID mal escrito en la hoja; ya lo estoy corrigiendo, recarga en un minuto</div></div></div>`;
   const s=x.shopify;
   const chips=chipCobro(x,i)
     +`<span class="chip ${x.canal==='SHOPIFY'?'chip-shop':'chip-ok'}">${x.canal==='SHOPIFY'?'Página':'WhatsApp'}</span>`
@@ -854,10 +863,10 @@ function envTarjeta(x,i){
     +(x.shopifyAviso?'<span class="chip chip-err">Shopify no se enteró</span>':'')
     +(x.estado==='POR DESPACHAR'?'<span class="chip chip-despachar">Para despachar · imprime el rótulo</span>':'')
     +plazoChip(x.limite,x.estado);
-  const guia=x.guia?`<div class="env-guia">Guía <b>${esc(x.guia)}</b> · ${esc(x.transportadora)}${x.despachadoEl?' · salió '+esc(x.despachadoEl):''}${x.entregadoEl?' · llegó '+esc(x.entregadoEl):''}</div>`:'';
+  const guia=x.guia&&x.transportadora==='Internacional'?'':x.guia?`<div class="env-guia">Guía <b>${esc(x.guia)}</b> · ${esc(x.transportadora)}${x.despachadoEl?' · salió '+esc(x.despachadoEl):''}${x.entregadoEl?' · llegó '+esc(x.entregadoEl):''}</div>`:'';
   const privada=x.transportadora==='Privada'&&!x.guia&&x.despachadoEl?`<div class="env-guia">Transportadora privada · salió ${esc(x.despachadoEl)}${x.entregadoEl?' · llegó '+esc(x.entregadoEl):''}</div>`:'';
   const foto=x.tieneFoto?`<button class="btn-link" onclick="envVerFoto(${i})">Ver foto de la guía</button><div class="env-foto" id="env-foto-${i}"></div>`
-    :(x.guia?`<label class="btn-link" style="display:inline-flex;align-items:center">Subir foto de la guía<input type="file" accept="image/*" hidden onchange="envSubirFoto(${i},this)"></label>`:'');
+    :(x.guia&&x.transportadora!=='Internacional'?`<label class="btn-link" style="display:inline-flex;align-items:center">Subir foto de la guía<input type="file" accept="image/*" hidden onchange="envSubirFoto(${i},this)"></label>`:'');
   const aviso=x.shopifyAviso?`<div class="aviso" style="margin:0">Shopify: ${esc(x.shopifyAviso)}<div style="margin-top:8px"><button class="btn-fs" onclick="envGuardar(${i},'${x.estado}')">Reintentar en Shopify</button></div></div>`:'';
   const wa=envWa(x,i)+(x.codAviso?`<div class="aviso" style="margin:0"><b>Contraentrega:</b> ${esc(x.codAviso)}</div>`:'');
   const form=envForm===x.id?envFormulario(x,i):'';
@@ -866,29 +875,97 @@ function envTarjeta(x,i){
     <div class="ptop"><div style="flex:1;min-width:0">
       <div class="pprod">${esc(rotItems(x.producto).filter(it=>!/^\W*(\d{1,2}\s*×\s*)?membres[ií]a/i.test(it)).join(' · ')||'(sin producto)')}</div>
       <div>${chips}</div>
-      <div class="pmeta">${x.miembro?'<span title="Tiene membresía vigente. El detalle está en el CRM: ⭐ ¿Miembro?" aria-label="Tiene membresía">⭐</span> ':''}${esc(x.persona||'—')} · ${esc(x.ciudad||'sin ciudad')} · vendido ${fFecha(x.fecha)} · ${numPed(x)}${x.numero?' · '+esc(x.numero):''}</div>
+      <div class="pmeta">${x.miembro?'<span title="Tiene membresía vigente. El detalle está en el CRM: 🧰 Herramientas" aria-label="Tiene membresía">⭐</span> ':''}${esc(x.persona||'—')} · ${esc(x.ciudad||'sin ciudad')} · vendido ${fFecha(x.fecha)} · ${numPed(x)}${x.numero?' · '+esc(x.numero):''}</div>
       ${guia}${privada}${foto}
     </div></div>
     <div class="pctrl">
-      ${aviso}${wa}${pedAlertaTarjeta(x)}${origen}
+      ${aviso}${wa}${pedAlertaTarjeta(x)}${rasBloque(x,i)}${origen}
       ${x.estado==='POR REVISAR'?'':`<select class="sel" aria-label="Estado del pedido" onchange="envCambiar(${i},this)" ${envBusy?'disabled':''}>
         ${EST_ENV.filter(([v])=>!EST_AUTO.includes(v)||v===x.estado).map(([v,t])=>`<option value="${v}"${x.estado===v?' selected':''}${EST_AUTO.includes(v)?' disabled':''}>${t}</option>`).join('')}
       </select>`}
       ${form}
-      ${envDatos===x.id?envDatosForm(x,i):pedPuede?`<div class="bt"><button class="btn-fs" onclick="pedAlertar(${i})">Dejar alerta</button></div>`:`<div class="bt"><button class="btn-fs" onclick="envDatos='${esc(x.id)}';pintarEnvios()">Editar datos</button>${['DESPACHADO','ENTREGADO'].includes(x.estado)?'':`<button class="btn-fs" onclick="envCancelar(${i})">Cancelar pedido</button>`}</div>`}
+      ${envDatos===x.id?envDatosForm(x,i):pedPuede?`<div class="bt"><button class="btn-fs" onclick="pedAlertar(${i})">Dejar alerta</button></div>`:`<div class="bt"><button class="btn-fs" data-editar onclick="envDatos='${esc(x.id)}';pintarEnvios()">Editar datos</button>${['DESPACHADO','ENTREGADO'].includes(x.estado)?'':`<button class="btn-fs" onclick="envCancelar(${i})">Cancelar pedido</button>`}</div>`}
     </div>
   </div>`;
 }
 
+// Pedidos de afuera (Andreu, 2026-12-27): Juan Pablo pega el enlace de Pacho y el cliente recibe el nuestro. El de Pacho vive
+// en el CRM y solo lo ve el equipo. El paso lo mueve Juan Pablo mirando el de Pacho; el cliente lo ve al instante.
+let rastreos={}, rasPasos=[], rasAbierto=null;
+async function rasApi(body){
+  const r=await fetch('/api/rastreo',{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(VS_TOK()?{Authorization:'Bearer '+VS_TOK()}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error||'No se pudo'); return j;
+}
+async function rasCargar(){
+  if(!window.VS_CRM) return;
+  try{ const d=await rasApi(); rastreos={}; d.rastreos.forEach(v=>{ rastreos[v.pedido]=v; }); rasPasos=d.pasos; if(envios.length&&!envBusy&&!envDatos&&!envForm&&!rasAbierto) pintarEnvios(); }catch(e){}
+}
+function rasBloque(x,i){
+  if(!window.VS_CRM||!['DESPACHADO','ENTREGADO'].includes(x.estado)||!(x.afuera||x.transportadora==='Internacional')) return '';
+  const v=rastreos[x.id];
+  if(!v||rasAbierto===x.id) return `<div class="env-form"><div style="font-size:14px"><b>🌎 Va para otro país.</b> Pega el enlace de rastreo que te mandó Pacho y sale uno nuestro para el cliente</div>
+    <input class="obs" id="ras-u" inputmode="url" autocomplete="off" placeholder="https://…" aria-label="Enlace de rastreo de Pacho" value="${esc(v?v.url:'')}">
+    <div class="bt"><button class="btn-ok" onclick="rasCrear(${i},this)">${v?'Guardar enlace':'Crear enlace del cliente'}</button>${v?`<button class="btn-fs" onclick="rasAbierto=null;pintarEnvios()">Volver</button>`:''}</div></div>`;
+  return `<div class="env-form"><div style="font-size:14px"><b>🌎 Seguimiento del cliente</b>${v.vistas?` · lo ha abierto ${v.vistas===1?'1 vez':v.vistas+' veces'}`:''}</div>
+    <div style="font-size:14px;word-break:break-all">${esc(v.enlace)}</div>
+    <div class="bt"><button class="btn-ok" onclick="rasCopiar(${i},'mensaje')">Copiar mensaje</button><button class="btn-fs" onclick="rasCopiar(${i},'enlace')">Copiar solo el enlace</button></div>
+    <label style="font-size:13px;color:var(--muted)">En qué va (el cliente lo ve)<select class="sel" onchange="rasPaso(${i},this)">${rasPasos.map(p=>`<option value="${p.id}"${p.id===v.paso?' selected':''}>${esc(p.txt)}</option>`).join('')}</select></label>
+    <div class="bt"><a class="btn-fs" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">Ver el de Pacho</a><button class="btn-fs" onclick="rasAbierto='${esc(x.id)}';pintarEnvios()">Cambiar enlace</button></div>
+    <div style="font-size:13px;color:var(--muted)">El de Pacho es solo para ti: nunca se lo mandes al cliente</div></div>`;
+}
+async function rasGuardar(pedido,url){ const r=await rasApi({pedido:String(pedido),url}); rastreos[pedido]=r.rastreo; return r.rastreo; }
+async function rasCrear(i,b){
+  const x=envios[i], u=$('ras-u').value.trim(); if(!x||envBusy) return;
+  if(!/^https:\/\//.test(u)){ toast('Pega el enlace completo, empieza por https://','err'); return; }
+  envBusy=true; b.disabled=true; b.textContent='Guardando…';
+  try{
+    const v=await rasGuardar(x.id,u);
+    if(x.guia!==v.codigo){ const r=await post({action:'envio_rastreo',id:x.id,guia:v.codigo}); if(r.error) throw new Error(r.error); x.guia=r.guia; x.transportadora=r.transportadora; envCacheGuardar(); }
+    rasAbierto=null; toast('Listo ✓ Copia el mensaje y mándaselo al cliente');
+  }catch(e){ toast('No se pudo: '+errTxt(e),'err'); }
+  envBusy=false; pintarEnvios();
+}
+async function rasCopiar(i,que){ const v=rastreos[envios[i].id]; if(!v) return; try{ await navigator.clipboard.writeText(v[que]); toast('Copiado ✓'); }catch(e){ prompt('Cópialo de aquí',v[que]); } }
+async function rasPaso(i,sel){
+  const x=envios[i], v=x&&rastreos[x.id]; if(!v||envBusy) return;
+  const paso=sel.value; if(paso===v.paso) return;
+  if(paso==='entregado'&&!confirm('¿Ya le llegó? El pedido queda entregado y le sale el WhatsApp de entregado')){ sel.value=v.paso; return; }
+  try{ const r=await rasApi({pedido:String(x.id),paso}); rastreos[x.id]=r.rastreo; toast('Actualizado ✓ El cliente ya lo ve'); }
+  catch(e){ toast(errTxt(e),'err'); sel.value=v.paso; return; }
+  if(paso==='entregado'&&x.estado==='DESPACHADO') return envGuardar(i,'ENTREGADO');
+  pintarEnvios();
+}
+if(typeof window!=='undefined'&&window.VS_CRM){ setTimeout(rasCargar,900); setInterval(()=>{ if(!document.hidden) rasCargar(); },120000); }
+
+// Uso y pistas (Andreu, 2026-12-27): el CRM sabe qué pestañas abre cada quien y a quien no usa una le sale su pista.
+const usoOper=f=>{ if(window.VS_CRM) fetch('/api/uso',{method:'POST',headers:{'Content-Type':'application/json',...(VS_TOK()?{Authorization:'Bearer '+VS_TOK()}:{})},body:JSON.stringify({f})}).catch(()=>{}); };
+const PISTAS_OP=[
+  {id:'op_cedula',sel:'#env-lista [data-editar]',t:'Nuevo: en «Editar datos» ya puedes poner o corregir la cédula, sin ir al Excel'},
+  {id:'op_rastreo',sel:'#env-lista .env-form #ras-u',t:'Nuevo: pega aquí el enlace de Pacho y sale uno nuestro para mandarle al cliente'},
+  {id:'op_buscar',sel:'#env-q',t:'Busca por nombre, celular o número de pedido. Encuentra aunque esté en otro estado'},
+  {id:'op_inventario',sel:'#tab-inv',t:'En Inventario ves qué hay en la mano y cargas la venta tocando la talla'}];
+function pistaOper(){
+  if(!window.VS_CRM||document.querySelector('.coach-op')) return;
+  let ya=[]; try{ ya=JSON.parse(localStorage.getItem('vs_pistas_op')||'[]'); if(Date.now()-Number(localStorage.getItem('vs_pista_op_t')||0)<6*3600e3) return; }catch(e){}
+  const p=PISTAS_OP.find(v=>{ if(ya.includes(v.id)) return false; const e=document.querySelector(v.sel), q=e&&!e.hidden&&e.getBoundingClientRect(); return q&&q.width&&q.top>=0&&q.bottom<=innerHeight; }); if(!p) return;
+  const r=document.querySelector(p.sel).getBoundingClientRect(), c=document.createElement('div'); c.className='coach-op'; c.setAttribute('role','status');
+  c.innerHTML=`<span>${esc(p.t)}</span><button type="button">Entendido</button>`; document.body.appendChild(c);
+  const w=Math.min(270,innerWidth-16); c.style.width=w+'px'; c.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+r.width/2-w/2))+'px';
+  if(r.bottom+150<innerHeight) c.style.top=r.bottom+8+'px'; else c.style.bottom=innerHeight-r.top+8+'px';
+  const fin=()=>{ c.remove(); removeEventListener('scroll',fin,true); try{ localStorage.setItem('vs_pistas_op',JSON.stringify([...ya,p.id])); localStorage.setItem('vs_pista_op_t',String(Date.now())); }catch(e){} };
+  c.querySelector('button').onclick=fin; setTimeout(()=>addEventListener('scroll',fin,true),2500);
+}
+if(typeof window!=='undefined'&&window.VS_CRM) setInterval(()=>{ if(!document.hidden&&innerWidth) pistaOper(); },4000);
+
 // Editar los datos de entrega y cancelar sin salir de Envíos (Andreu, 2026-12-17). Lo archivado también: aquí sigue vivo.
-const ENV_DATOS=[['persona','nombre','Cliente'],['numero','cel','Celular'],['direccion','direccion','Dirección'],['ciudad','ciudad','Ciudad, departamento']];   // la cédula se corrige en Registro: no viaja a Envíos
+const ENV_DATOS=[['persona','nombre','Cliente'],['numero','cel','Celular'],['direccion','direccion','Dirección'],['ciudad','ciudad','Ciudad, departamento'],['cedula','cedula','Cédula']];   // la cédula, desde el 2026-12-27 (la pidió Juan Pablo)
 let envDatos=null;
 function envDatosForm(x,i){
   return `<div class="env-form">${['DESPACHADO','ENTREGADO'].includes(x.estado)?'<div class="aviso" style="margin:0">Este pedido ya salió. Cámbialo aquí y avísale también a la transportadora</div>':''}
-    ${ENV_DATOS.map(([k,c,t])=>`<label class="chk" style="flex-direction:column;align-items:stretch;gap:4px;min-height:0">${t}<input class="obs" id="ed-${c}" ${c==='cel'?'inputmode="numeric"':''} value="${esc(x[k]||'')}"></label>`).join('')}
+    ${ENV_DATOS.map(([k,c,t])=>`<label class="chk" style="flex-direction:column;align-items:stretch;gap:4px;min-height:0">${t}<input class="obs" id="ed-${c}" ${c==='cel'?'inputmode="numeric"':c==='cedula'?'autocomplete="off" maxlength="20" placeholder="Falta la cédula"':''} value="${esc(x[k]||'')}"></label>`).join('')}
     <div class="bt"><button class="btn-ok" onclick="envDatosGuardar(${i},this)">Guardar</button><button class="btn-fs" onclick="envDatos=null;pintarEnvios()">Volver</button></div></div>`;
 }
-async function envDatosGuardar(i,b){
+async function envDatosGuardar(i,b){   // solo viaja lo que cambió
   const x=envios[i]; if(!x||envBusy) return;
   const campos={}; ENV_DATOS.forEach(([k,c])=>{ const v=$('ed-'+c).value.trim(); if(v!==String(x[k]||'')) campos[c]=v; });
   if(!Object.keys(campos).length){ envDatos=null; pintarEnvios(); return; }
@@ -914,7 +991,7 @@ async function envCancelar(i){
   try{
     const r=await post({action:'venta_cancelar',id:x.id,motivo});
     if(r.error) toast(r.error,'err');
-    else{ envios=envios.filter(v=>v!==x); envCacheGuardar(); toast(`Pedido ${x.id} cancelado ✓ · ${r.shopify}`); pedResolver(x,true); }
+    else{ envios=envios.filter(v=>v!==x); envCacheGuardar(); quitarVenta(x.id); toast(`Pedido ${x.id} cancelado ✓ · ${r.shopify}`); pedResolver(x,true); }
   }catch(e){ toast('No se pudo cancelar: '+errTxt(e),'err'); }
   envBusy=false; pintarEnvios();
 }
@@ -986,7 +1063,7 @@ async function envOrigen(i,origen){
   let vieja=null;
   try{
     const r=await post({action:'envio_origen',id:x.id,origen});
-    if(r.error){ if(envVieja(r.error)) vieja=r.error; else toast(r.error,'err'); }
+    if(r.error){ if(envVieja(r.error)||VENTA_IDA.test(r.error)) vieja=r.error; else toast(r.error,'err'); }
     else{
       (x.prendas||[]).forEach(p=>{ if(r.origen[p.idx]) p.origen=r.origen[p.idx]; });
       const antes=x.estado; x.estado=r.estado; x.importacion=r.importacion; if(r.limite) x.limite=r.limite;
@@ -1004,14 +1081,17 @@ async function envOrigen(i,origen){
     }
   }catch(e){ toast('No se pudo guardar: '+errTxt(e),'err'); }
   envBusy=false; pintarEnvios();
-  if(vieja){ envOrigenAbierto=null; await envAvisoVieja(vieja); }
+  if(vieja&&VENTA_IDA.test(vieja)){ envOrigenAbierto=null; quitarVenta(x.id); toast(`#${x.id} ya no está: se eliminó o canceló`); await cargarEnvios({forzar:true}); if(costos.length) refrescarCostos(); }
+  else if(vieja){ envOrigenAbierto=null; await envAvisoVieja(vieja); }
 }
 
 function envFormulario(x,i){
-  const t=x.transportadora||envTrans[0];
+  const t=x.transportadora||(x.afuera&&envTrans.includes('Internacional')?'Internacional':envTrans[0]), inter=t==='Internacional';
   return `<div class="env-form">
-    <label>Transportadora<select class="sel" id="env-t" onchange="$('env-fb').style.display=this.value==='Privada'?'none':'flex'">${envTrans.map(v=>`<option${v===t?' selected':''}>${esc(v)}</option>`).join('')}</select></label>
-    <label class="btn-fs" id="env-fb" style="display:${t==='Privada'?'none':'flex'};align-items:center;justify-content:center;flex-direction:row;color:var(--text)">📷 Foto de la guía<input type="file" id="env-f" accept="image/*" hidden onchange="this.parentNode.firstChild.textContent=this.files[0]?'Foto lista ✓ · toca para cambiarla':'📷 Foto de la guía'"></label>
+    <label>Transportadora<select class="sel" id="env-t" onchange="$('env-fb').style.display=['Privada','Internacional'].includes(this.value)?'none':'flex';$('env-ib').hidden=this.value!=='Internacional'">${envTrans.filter(v=>v!=='Internacional'||window.VS_CRM).map(v=>`<option${v===t?' selected':''}>${esc(v)}</option>`).join('')}</select></label>
+    <label class="btn-fs" id="env-fb" style="display:${t==='Privada'||inter?'none':'flex'};align-items:center;justify-content:center;flex-direction:row;color:var(--text)">📷 Foto de la guía<input type="file" id="env-f" accept="image/*" hidden onchange="this.parentNode.firstChild.textContent=this.files[0]?'Foto lista ✓ · toca para cambiarla':'📷 Foto de la guía'"></label>
+ <div id="env-ib"${inter?'':' hidden'}><label style="font-size:13px;color:var(--muted)">Enlace de rastreo que te mandó Pacho<input class="obs" id="env-u" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc((rastreos[x.id]||{}).url||'')}"></label>
+      <div style="font-size:13px;color:var(--muted)">Al cliente le llega un enlace nuestro. Este se queda aquí</div></div>
     <div class="bt"><button class="btn-ok" id="env-ok" onclick="envDespachar(${i})">Guardar despacho</button><button class="btn-fs" onclick="envForm=null;pintarEnvios()">Cancelar</button></div>
   </div>`;
 }
@@ -1040,8 +1120,14 @@ async function envDespachar(i){
   const x=envios[i]; if(!x) return;
   // Sin escribir la guía (Andreu, 2026-10-30): el servidor la lee de la foto.
   // Privada (Andreu, 2026-11-06): nunca lleva guía ni foto.
-  const guia='', trans=$('env-t').value, f=trans==='Privada'?null:$('env-f').files[0];
-  if(trans!=='Privada' && !f && !confirm('¿Despachar sin foto de la guía?\n\nEl cliente no tendrá cómo rastrear su pedido.')) return;
+  const trans=$('env-t').value, inter=trans==='Internacional', f=trans==='Privada'||inter?null:$('env-f').files[0];
+  let guia='';
+  if(inter){
+    const u=$('env-u').value.trim(); if(!/^https:\/\//.test(u)){ toast('Pega el enlace que te mandó Pacho, empieza por https://','err'); return; }
+    $('env-ok').disabled=true;
+    try{ guia=(await rasGuardar(x.id,u)).codigo; }catch(e){ toast(errTxt(e),'err'); $('env-ok').disabled=false; return; }
+  }else if(x.afuera&&!confirm('Este pedido va para otro país. Con «'+trans+'» al cliente le dicen que llega en 3 a 4 días hábiles.\n\n¿Seguro que no va por «Internacional»?')) return;
+  if(trans!=='Privada' && !inter && !f && !confirm('¿Despachar sin foto de la guía?\n\nEl cliente no tendrá cómo rastrear su pedido.')) return;
   let foto=null;
   if(f){ try{ foto=await envComprimir(f); }catch(e){ toast('La foto no se pudo leer. Tómala otra vez.','err'); return; } }
   $('env-ok').disabled=true;
@@ -1477,6 +1563,14 @@ async function costoDevolucion(i){
       costos.splice(Math.min(i,costos.length),0,x); costosContar(); pintarCostos(); toast(`#${x.id} NO quedó como devolución: `+errTxt(e),'err'); });
 }
 function costosContar(){ faltanCosto=costos.filter(c=>c.falta).length; pintarPendientes(); }
+// Venta eliminada o cancelada: sale también de Costos y de Envíos, así nadie guarda sobre una lista vieja.
+function quitarVenta(id){
+  const s=String(id), n=costos.length, m=envios.length;
+  costos=costos.filter(v=>String(v.id)!==s);
+  if(costos.length!==n){ costosContar(); pintarCostos(); }
+  envios=envios.filter(v=>String(v.id)!==s);
+  if(envios.length!==m){ envCacheGuardar(); pintarEnvios(); }
+}
 
 async function costoGuardar(i){
   const x=costos[i]; if(!x||costosBusy) return;
@@ -1492,6 +1586,7 @@ async function costoGuardar(i){
   post({action:'costo_guardar',id:x.id,inversion:inv,envio:env}).then(r=>{ if(r.error) throw new Error(r.error); })
     .catch(e=>{
       // Ya era devolución o cambio (la lista estaba vieja): sale de la lista en vez de volver a pedir costo.
+      if(VENTA_IDA.test(errTxt(e))){ quitarVenta(x.id); toast(`#${x.id} ya no está: se eliminó o canceló`); refrescarCostos(); return; }
       if(/ya es una devoluci/.test(errTxt(e))){ const j=costos.indexOf(x); if(j>=0) costos.splice(j,1); costosContar(); pintarCostos(); toast(`#${x.id} ya era devolución o cambio: no lleva costo`); refrescarCostos(); return; }
       Object.assign(x,antes); costosContar(); pintarCostos(); toast(`#${x.id} NO se guardó: `+errTxt(e),'err'); });
 }
@@ -1621,13 +1716,14 @@ async function pedBodega(){
   if(!l.length||pedBusy) return;
   if(!confirm(`¿Sacar ${l.length} prenda${l.length===1?'':'s'} de la lista porque ${l.length===1?'está':'están'} en bodega?\n\nNo se le piden a Pacho y en Envíos quedan como de bodega.`)) return;
   pedBusy=true; pintarPedBarra(); toast('Guardando...');
-  const ids=[...new Set(l.map(x=>x.id))], mal=[];
+  const ids=[...new Set(l.map(x=>x.id))], mal=[], idas=[];
   for(const id of ids){
     const origen=Object.fromEntries(pedL.filter(x=>x.id===id).map(x=>[x.idx,pedSel.has(x.llave)?'B':'I']));
-    try{ const r=await post({action:'envio_origen',id,origen}); if(r.error) mal.push('#'+id+': '+r.error); }
+    try{ const r=await post({action:'envio_origen',id,origen}); if(r.error){ if(VENTA_IDA.test(r.error)) idas.push('#'+id); else mal.push('#'+id+': '+r.error); } }
     catch(e){ mal.push('#'+id+': sin conexión'); }
   }
-  toast(mal.length?`No se pudo con ${mal.length}: ${mal.join(' · ')}`:`Listo: ${l.length} en bodega ✓`, mal.length?'err':'ok');
+  const ida=idas.length?` · ${idas.join(', ')} ya no está: se eliminó o canceló`:'';
+  toast(mal.length?`No se pudo con ${mal.length}: ${mal.join(' · ')}${ida}`:idas.length?`Listo ✓${ida}`:`Listo: ${l.length} en bodega ✓`, mal.length?'err':'ok');
   pedBusy=false; await cargarPedir();
 }
 
@@ -1740,7 +1836,9 @@ function regGuardar(i){
     const antesC={inversion:c.inversion,envio:c.envio,falta:c.falta};
     c.inversion=inv; c.envio=env; c.falta=false; costosContar();
     post({action:'costo_guardar',id:x.id,inversion:inv,envio:env}).then(r=>{ if(r.error) throw new Error(r.error); })
-      .catch(e=>{ Object.assign(c,antesC); costosContar(); toast(`#${x.id}: el costo NO se guardó: `+errTxt(e),'err'); });
+      .catch(e=>{
+        if(VENTA_IDA.test(errTxt(e))){ ventasReg=ventasReg.filter(v=>v!==x); quitarVenta(x.id); pintarRegistro(); toast(`#${x.id} ya no está: se eliminó o canceló`); refrescarCostos(); return; }
+        Object.assign(c,antesC); costosContar(); toast(`#${x.id}: el costo NO se guardó: `+errTxt(e),'err'); });
   }
   if(!Object.keys(campos).length){ toast(cambiaCosto?'Costo guardado ✓':'No cambió nada'); regAbierta=null; pintarRegistro(); return; }
   if('venta' in campos&&!(campos.venta>0)){ toast('El valor tiene que ser mayor que cero','err'); return; }
@@ -1783,25 +1881,29 @@ function regDevolucion(i){
 // Cancelar (Andreu, 2026-12-11; #1965): el cliente se arrepintió antes del despacho. Cancela en Shopify (repone
 // inventario, le avisa y, si pagó en línea, le devuelve la plata) y la venta sale del registro.
 async function regCancelar(i){
-  const x=ventasReg[i]; if(!x) return;
+  const x=ventasReg[i]; if(!x||x.ocupado) return;   // doble clic = segunda cancelación
   if(!confirm(`¿CANCELAR el pedido #${x.id} de ${x.nombre||'este cliente'} por ${ventaB(x)}?\n\nEs para cuando el cliente se arrepiente antes de que salga. Si es de la página, se cancela también en Shopify y, si pagó en línea, Shopify le devuelve la plata.`)) return;
   const motivo=pedirMotivo('se cancela');
-  toast('Cancelando...');
+  if(x.ocupado) return;
+  x.ocupado=true; toast('Cancelando...');
   try{
     const r=await post({action:'venta_cancelar',id:x.id,motivo});
     if(r.error){ toast(r.error,'err'); return; }
-    ventasReg=ventasReg.filter(v=>v!==x); pintarRegistro(); toast(`#${x.id} cancelado ✓ · ${r.shopify}`);
+    ventasReg=ventasReg.filter(v=>v!==x); quitarVenta(x.id); pintarRegistro(); toast(`#${x.id} cancelado ✓ · ${r.shopify}`);
   }catch(e){ toast('No se pudo cancelar: '+errTxt(e),'err'); }
+  finally{ x.ocupado=false; }
 }
 async function regEliminar(i){
-  const x=ventasReg[i]; if(!x) return;
+  const x=ventasReg[i]; if(!x||x.ocupado) return;   // doble clic = segunda eliminación
   if(!confirm(`¿ELIMINAR la venta #${x.id} de ${x.nombre||'este cliente'} por ${ventaB(x)}?\n\nEs para una venta registrada por error o repetida. Si el cliente se arrepintió, usa «Cancelar pedido»; si la devolvió, «Marcar devolución».`)) return;
-  toast('Eliminando...');
+  if(x.ocupado) return;
+  x.ocupado=true; toast('Eliminando...');
   try{
     const r=await post({action:'venta_eliminar',id:x.id});
     if(r.error){ toast(r.error,'err'); return; }
-    ventasReg=ventasReg.filter(v=>v!==x); pintarRegistro(); toast(`Venta #${x.id} eliminada ✓`);
+    ventasReg=ventasReg.filter(v=>v!==x); quitarVenta(x.id); pintarRegistro(); toast(`Venta #${x.id} eliminada ✓`);
   }catch(e){ toast('No se pudo eliminar: '+errTxt(e),'err'); }
+  finally{ x.ocupado=false; }
 }
 
 // ============================================================
