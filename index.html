@@ -820,10 +820,12 @@ function plazoChip(limite,estado){
 // Contraentrega (Dueño, 2026-12-04): si se va sin avisar que se cobra, el cliente deshonesto no paga. Texto + ícono, no solo color.
 // El envío de contraentrega va aparte y lo cobra la transportadora (Bogotá $10.000, intermedias $20.000, alejadas $25.000): no está en la hoja.
 // Pago mixto (Andreu, 2026-12-21): mitad antes por Bre-B o Mercado Pago, mitad al recibir. Sin anticipo no sale.
+// 2026-12-28: en la página el total ya trae el domicilio; por WhatsApp va aparte. Igual que saldoTexto() del servidor.
+const masEnvio=x=>x&&x.canal==='SHOPIFY'?', con el envío incluido':' + envío';
 function chipMixto(x,i){
   const m=x&&x.mixto; if(!m) return null;
-  if(m.estado==='pagado') return `<span class="chip chip-cobro" role="status">💵 Pago mixto · anticipo ${esc(cop(m.anticipo))}${m.medio?' por '+esc(m.medio):''} · cobrar ${esc(cop(m.resto))}</span>`;
-  return `<span class="chip chip-err" role="status">⏳ Pago mixto · falta el anticipo de ${esc(cop(m.anticipo))}: no lo despaches</span>`
+  if(m.estado==='pagado') return `<span class="chip chip-cobro" role="status">💵 Anticipo ${esc(cop(m.anticipo))}${m.medio?' por '+esc(m.medio):''} ✓ · al cobro queda un saldo de ${esc(cop(m.resto))}${masEnvio(x)}</span>`;
+  return `<span class="chip chip-err" role="status">⏳ Falta el anticipo de ${esc(cop(m.anticipo))}: no lo ${x.importacion&&x.estado!=='POR DESPACHAR'?'pidas':'despaches'} todavía · después queda un saldo de ${esc(cop(m.resto))}${masEnvio(x)}</span>`
     +(i!=null?`<button class="btn-fs" style="min-height:44px" onclick="anticipoRecibido(${i})">Anticipo recibido</button>`:'');
 }
 async function anticipoRecibido(i){
@@ -832,7 +834,7 @@ async function anticipoRecibido(i){
   if(t===null) return;
   const v=String(t).trim(), medio=v==='1'?'Bre-B':v==='2'?'Mercado Pago':v.slice(0,40);
   if(!medio){ toast('Falta el medio de pago','err'); return; }
-  const vt=prompt(`¿Cuánto pagó? (la mitad es ${cop(x.mixto.anticipo)})`,String(x.mixto.anticipo));
+  const vt=prompt(`¿Cuánto pagó? (se le pidió ${cop(x.mixto.anticipo)})`,String(x.mixto.anticipo));
   if(vt===null) return;
   const valor=soloNum(vt);
   if(!(valor>0&&valor<(x.mixto.anticipo+x.mixto.resto))){ toast('El anticipo tiene que ser mayor que cero y menor que la venta','err'); return; }
@@ -847,7 +849,7 @@ async function anticipoRecibido(i){
 function chipCobro(x,i){
   const cm=chipMixto(x,i); if(cm!==null) return cm;
   if(!x||!x.cobrar) return '';
-  return `<span class="chip chip-cobro" role="status">💵 Contraentrega · cobrar ${x.cobro?esc(cop(x.cobro))+' + envío':'el valor del pedido (pago mixto: confirma cuánto) + envío'}</span>`;
+  return `<span class="chip chip-cobro" role="status">💵 Contraentrega · al cobro queda un saldo de ${x.cobro?esc(cop(x.cobro))+masEnvio(x):'(confirma cuánto) + envío'}</span>`;
 }
 function envClase(e){ return ['POR PEDIR','EN CHINA','EN CAMINO','PAUSADO'].includes(e)?'env-espera':e==='POR DESPACHAR'?'env-despachar':e==='POR REVISAR'?'env-hacer':'env-ok'; }
 
@@ -1151,7 +1153,7 @@ async function envGuardar(i,estado,extra){
     if(!confirm(`#${x.id} es PAGO MIXTO y NO ha pagado el anticipo de ${cop(x.mixto.anticipo)}.\n\nLo normal es esperar el anticipo. ¿Sale igual? (el courier cobra el total: ${cop(x.cobro||(x.mixto.anticipo+x.mixto.resto))})`)) return;
     extra=Object.assign({},extra||{},{sinAnticipo:true});
   }
-  if(estado==='DESPACHADO'&&x.estado!=='DESPACHADO'&&x.cobrar&&!confirm(`#${x.id} es CONTRAENTREGA: el courier debe cobrar ${x.cobro?cop(x.cobro):'el valor del pedido'} al entregar.\n\n¿La guía y el rótulo dicen «Al cobro (contraentrega)»?`)) return;
+  if(estado==='DESPACHADO'&&x.estado!=='DESPACHADO'&&x.cobrar&&!confirm(`#${x.id} es CONTRAENTREGA: al cobro queda un saldo de ${x.cobro?cop(x.cobro)+masEnvio(x):'(confirma cuánto)'}.\n\n¿La guía y el rótulo dicen «Al cobro (contraentrega)»?`)) return;
   envBusy=true; toast('Guardando...');
   // Si el primer intento sí guardó y se perdió la respuesta, el reintento contesta antes=estado nuevo: se usa el de antes.
   const antes0=x.estado;
@@ -1395,7 +1397,7 @@ function rotulosHTML(lista){
   const rot=x=>{
     const it=rotItems(x.producto);
     return `<div class="rotulo">
-      <div class="marca"><img src="${ROT_LOGO}" alt="Velocity Savage">${x.cobrar?`<span class="cobrar"><small>AL COBRO (CONTRAENTREGA)</small>${x.cobrar===1&&x.venta?esc(cop(x.venta)):'mixto: confirma el valor'}</span>`:''}<span>#${esc(x.id)}</span></div>
+      <div class="marca"><img src="${ROT_LOGO}" alt="Velocity Savage">${x.cobrar?`<span class="cobrar"><small>AL COBRO · SALDO</small>${x.cobro?esc(cop(x.cobro))+(x.canal==='SHOPIFY'?'':' + envío'):'confirma el valor'}</span>`:''}<span>#${esc(x.id)}</span></div>
       <div class="campo"><small>Nombre</small><span>${esc(x.persona)}</span></div>
       <div class="fila2"><div class="campo"><small>Cédula</small><span>${esc(x.cedula)}</span></div>
       <div class="campo"><small>Celular</small><span class="cel">${esc(x.numero)}</span></div></div>
@@ -1665,7 +1667,7 @@ function pintarPedir(){
           <div class="pprod">${esc(x.titulo)}</div>
           <div style="margin:6px 0"><span class="ped-talla">${esc(x.talla||'Única')}</span>${x.opciones?`<span class="pmeta">${esc(x.opciones)}</span>`:''}</div>
           <div class="pmeta">${esc(x.persona||'—')} · compró ${fFecha(x.fecha)} · ${numPed(x)}${x.canal==='SHOPIFY'&&!x.shopifyPedido?' · página':''}</div>
-          <div>${chipCobro(envios.find(e=>String(e.id)===String(x.id)))}${plazoChip(x.limite,'')}</div>
+          <div>${x.faltaAnticipo?`<span class="chip chip-err">⏳ Falta el anticipo de ${esc(cop(x.faltaAnticipo))}: no la pidas todavía</span>`:chipCobro(envios.find(e=>String(e.id)===String(x.id)))}${plazoChip(x.limite,'')}</div>
         </div>
       </div>
       <div class="pctrl">
@@ -1681,7 +1683,7 @@ function pintarPedir(){
 }
 function pedCampo(k,campo,v){ const x=pedL.find(y=>y.llave===k); if(x) x[campo]=v; }
 function pedElegir(k,on){ if(on) pedSel.add(k); else pedSel.delete(k); pintarPedir(); }
-function pedTodos(){ const l=pedVisibles(), todas=l.every(x=>pedSel.has(x.llave)); l.forEach(x=>todas?pedSel.delete(x.llave):pedSel.add(x.llave)); pintarPedir(); }
+function pedTodos(){ const l=pedVisibles().filter(x=>!x.faltaAnticipo), todas=l.every(x=>pedSel.has(x.llave)); l.forEach(x=>todas?pedSel.delete(x.llave):pedSel.add(x.llave)); pintarPedir(); }
 function parcheConFoto(n){ // assets del tema; misma carpeta que PARCHE_BASE de servidor.gs. Sin foto («Otro parche»), solo el nombre.
   const slug=String(n).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\+/g,'-actual').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
   return `<img src="https://velocitysavage.com/cdn/shop/t/134/assets/vs-parche-${slug}.png" alt="" width="36" height="36" loading="lazy" onerror="this.remove()" style="vertical-align:middle;object-fit:contain;background:#F5F5F2;border-radius:50%;padding:3px;margin-right:4px">${esc(n)}`;
