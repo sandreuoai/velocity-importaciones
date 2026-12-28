@@ -901,7 +901,8 @@ async function rasCargar(){
   try{ const d=await rasApi(); rastreos={}; d.rastreos.forEach(v=>{ rastreos[v.pedido]=v; }); rasPasos=d.pasos; if(envios.length&&!envBusy&&!envDatos&&!envForm&&!rasAbierto) pintarEnvios(); }catch(e){}
 }
 function rasBloque(x,i){
-  if(!window.VS_CRM||!['DESPACHADO','ENTREGADO'].includes(x.estado)||!(x.afuera||x.transportadora==='Internacional')) return '';
+  if(!window.VS_CRM||x.idMalo) return '';
+  if(!['DESPACHADO','ENTREGADO'].includes(x.estado)||!(x.afuera||x.transportadora==='Internacional')) return x.estado==='ENTREGADO'?'':`<div class="bt"><button class="btn-fs" data-seg onclick="segCopiar(${i},this)">Copiar enlace para el cliente</button></div>`;
   const v=rastreos[x.id];
   if(!v||rasAbierto===x.id) return `<div class="env-form"><div style="font-size:14px"><b>🌎 Va para otro país.</b> Pega el enlace de rastreo que te mandó Pacho y sale uno nuestro para el cliente</div>
     <input class="obs" id="ras-u" inputmode="url" autocomplete="off" placeholder="https://…" aria-label="Enlace de rastreo de Pacho" value="${esc(v?v.url:'')}">
@@ -911,7 +912,7 @@ function rasBloque(x,i){
     <div class="bt"><button class="btn-ok" onclick="rasCopiar(${i},'mensaje')">Copiar mensaje</button><button class="btn-fs" onclick="rasCopiar(${i},'enlace')">Copiar solo el enlace</button></div>
     <label style="font-size:13px;color:var(--muted)">En qué va (el cliente lo ve)<select class="sel" onchange="rasPaso(${i},this)">${rasPasos.map(p=>`<option value="${p.id}"${p.id===v.paso?' selected':''}>${esc(p.txt)}</option>`).join('')}</select></label>
     <div class="bt"><a class="btn-fs" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">Ver el de Pacho</a><button class="btn-fs" onclick="rasAbierto='${esc(x.id)}';pintarEnvios()">Cambiar enlace</button></div>
-    <div style="font-size:13px;color:var(--muted)">El de Pacho es solo para ti: nunca se lo mandes al cliente</div></div>`;
+    <div style="font-size:13px;color:var(--muted)">Se lee solo cada 3 horas. Cámbialo a mano si ves que va más adelante. El de Pacho es solo para ti: nunca se lo mandes al cliente</div></div>`;
 }
 async function rasGuardar(pedido,url){ const r=await rasApi({pedido:String(pedido),url}); rastreos[pedido]=r.rastreo; return r.rastreo; }
 async function rasCrear(i,b){
@@ -926,6 +927,14 @@ async function rasCrear(i,b){
   envBusy=false; pintarEnvios();
 }
 async function rasCopiar(i,que){ const v=rastreos[envios[i].id]; if(!v) return; try{ await navigator.clipboard.writeText(v[que]); toast('Copiado ✓'); }catch(e){ prompt('Cópialo de aquí',v[que]); } }
+// Todo pedido tiene su enlace (Andreu, 2026-12-27): la página animada muestra el estado que se pone aquí.
+async function segCopiar(i,b){
+  const x=envios[i]; if(!x) return; b.disabled=true;
+  try{ const r=await fetch('/api/seguimiento?pedido='+encodeURIComponent(x.id),{headers:VS_TOK()?{Authorization:'Bearer '+VS_TOK()}:{}}), j=await r.json(); if(!r.ok) throw new Error(j.error||'No se pudo');
+    try{ await navigator.clipboard.writeText(j.mensaje); toast('Copiado ✓ Pégaselo al cliente'); }catch(e){ prompt('Cópialo de aquí',j.mensaje); } }
+  catch(e){ toast(errTxt(e),'err'); }
+  b.disabled=false;
+}
 async function rasPaso(i,sel){
   const x=envios[i], v=x&&rastreos[x.id]; if(!v||envBusy) return;
   const paso=sel.value; if(paso===v.paso) return;
@@ -942,6 +951,7 @@ const usoOper=f=>{ if(window.VS_CRM) fetch('/api/uso',{method:'POST',headers:{'C
 const PISTAS_OP=[
   {id:'op_cedula',sel:'#env-lista [data-editar]',t:'Nuevo: en «Editar datos» ya puedes poner o corregir la cédula, sin ir al Excel'},
   {id:'op_rastreo',sel:'#env-lista .env-form #ras-u',t:'Nuevo: pega aquí el enlace de Pacho y sale uno nuestro para mandarle al cliente'},
+  {id:'op_seg',sel:'#env-lista [data-seg]',t:'Nuevo: copia este enlace y el cliente ve en qué va su pedido, con el estado que pones aquí'},
   {id:'op_buscar',sel:'#env-q',t:'Busca por nombre, celular o número de pedido. Encuentra aunque esté en otro estado'},
   {id:'op_inventario',sel:'#tab-inv',t:'En Inventario ves qué hay en la mano y cargas la venta tocando la talla'}];
 function pistaOper(){
