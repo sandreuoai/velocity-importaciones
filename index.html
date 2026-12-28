@@ -1119,7 +1119,7 @@ function envCambiar(i,sel){
   if(v==='PAUSADO'){
     // Pausar: Shopify lo deja «en espera» con este motivo (para que el equipo sepa qué pasó).
     // El cliente recibe un WhatsApp con lo que escribas aquí, tal cual: sé claro y amable.
-    const motivo=(prompt(`¿Qué pasó con este pedido? (se lo decimos al cliente)\n\n${rotItems(x.producto).join(' · ')}\n${x.persona}\n\nEj.: el proveedor nos avisó que esa talla se demora unos días más`)||'').trim();
+    const motivo=(prompt(`¿Qué pasó con este pedido? (se lo decimos al cliente)\n\n${rotItems(x.producto).join(' · ')}\n${x.persona}\n\nEj.: esa talla se demora unos días más en llegar`)||'').trim();
     if(!motivo){ sel.value=x.estado; toast('Escribe qué pasó para pausarlo','err'); return; }
     const siguiente=(prompt('¿Qué sigue? (también se lo decimos al cliente)\n\nEj.: te escribimos apenas llegue y te confirmamos la nueva fecha de entrega')||'').trim();
     if(!siguiente){ sel.value=x.estado; toast('Escribe qué sigue para pausarlo','err'); return; }
