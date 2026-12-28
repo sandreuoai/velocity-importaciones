@@ -345,6 +345,7 @@ button,a,label,select,input,textarea,.tab,.ficha{touch-action:manipulation}
       <p class="pista"><b>Aquí armas el pedido a Pacho.</b> Salen las prendas que marcaste «Importación» en Envíos y todavía no le pides. Elige, revisa talla y dorsal, y manda el PDF</p>
       <div id="ped-aviso"></div>
       <div id="ped-listo"></div>
+      <div id="ped-pacho"></div>
       <div id="ped-ultimo"></div>
       <input type="search" class="search" id="ped-q" placeholder="Buscar cliente o camiseta..." oninput="pintarPedir()" style="margin-bottom:10px"/>
       <div class="hdr hdr-fila">
@@ -1619,9 +1620,18 @@ async function cargarPedir(){
     $('ped-aviso').innerHTML=r.avisoFotos?`<div class="aviso">No pude traer las fotos de Shopify: ${esc(r.avisoFotos)} El PDF sale sin foto.</div>`:'';
     pintarPedir();
   }catch(e){ $('ped-lista').innerHTML='<div class="vacio">Error de conexión</div>'; }
-  pedUltimo();
+  pedUltimo(); pedPacho();
 }
 // El último lote (2026-11-12): si se quitó de la lista por error, se devuelve; si tuvo PDF, se baja otra vez.
+// El CRM de Pacho (Andreu, 2026-12-28): las prendas del PDF le llegan solas a su pantalla. Aquí, en qué va y si espera respuesta.
+async function pedPacho(){
+  if(!window.VS_CRM) return;
+  try{
+    const r=await fetch('/api/pacho/lista',{headers:VS_TOK()?{Authorization:'Bearer '+VS_TOK()}:{}}); if(!r.ok) return;
+    const l=(await r.json()).prendas, n=f=>l.filter(f).length, esp=n(x=>x.espera), pro=n(x=>x.estado==='problema');
+    $('ped-pacho').innerHTML=`<div class="aviso"><b>Pacho:</b> por comprar ${n(x=>x.estado==='nueva')}, compradas ${n(x=>x.estado==='comprada')}${pro?`, con problema ${pro}`:''}${esp?`. <b>${esp===1?'Una prenda espera':esp+' prendas esperan'} tu respuesta</b>`:''} <a class="btn-ok" style="display:inline-flex;align-items:center;text-decoration:none" href="/pacho" target="_top">Ver lo de Pacho</a></div>`;
+  }catch(e){}
+}
 let pedLote=null;
 async function pedUltimo(){
   try{ const r=await get({action:'pacho_ultimo'}); pedLote=r&&r.lote; }catch(e){ pedLote=null; }
