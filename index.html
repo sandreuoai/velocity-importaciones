@@ -826,7 +826,7 @@ const masEnvio=x=>x&&x.canal==='SHOPIFY'?', con el envío incluido':' + envío';
 function chipMixto(x,i){
   const m=x&&x.mixto; if(!m) return null;
   if(m.estado==='pagado') return `<span class="chip chip-cobro" role="status">💵 Anticipo ${esc(cop(m.anticipo))}${m.medio?' por '+esc(m.medio):''} ✓ · al cobro queda un saldo de ${esc(cop(m.resto))}${masEnvio(x)}</span>`;
-  return `<span class="chip chip-err" role="status">⏳ Falta el anticipo de ${esc(cop(m.anticipo))}: no lo ${x.importacion&&x.estado!=='POR DESPACHAR'?'pidas':'despaches'} todavía · después queda un saldo de ${esc(cop(m.resto))}${masEnvio(x)}</span>`
+  return `<span class="chip chip-err" role="status">⏳ El cliente no ha pagado el anticipo de ${esc(cop(m.anticipo))}. No ${x.importacion&&x.estado!=='POR DESPACHAR'?'compres la prenda al proveedor':'despaches el pedido'} hasta que lo pague · al recibir paga ${esc(cop(m.resto))}${masEnvio(x)}</span>`
     +(i!=null?`<button class="btn-fs" style="min-height:44px" onclick="anticipoRecibido(${i})">Anticipo recibido</button>`:'');
 }
 async function anticipoRecibido(i){
@@ -1677,7 +1677,7 @@ function pintarPedir(){
           <div class="pprod">${esc(x.titulo)}</div>
           <div style="margin:6px 0"><span class="ped-talla">${esc(x.talla||'Única')}</span>${x.opciones?`<span class="pmeta">${esc(x.opciones)}</span>`:''}</div>
           <div class="pmeta">${esc(x.persona||'—')} · compró ${fFecha(x.fecha)} · ${numPed(x)}${x.canal==='SHOPIFY'&&!x.shopifyPedido?' · página':''}</div>
-          <div>${x.faltaAnticipo?`<span class="chip chip-err">⏳ Falta el anticipo de ${esc(cop(x.faltaAnticipo))}: no la pidas todavía</span>`:chipCobro(envios.find(e=>String(e.id)===String(x.id)))}${plazoChip(x.limite,'')}</div>
+          <div>${x.faltaAnticipo?`<span class="chip chip-err">⏳ El cliente no ha pagado el anticipo de ${esc(cop(x.faltaAnticipo))}. No la compres al proveedor hasta que lo pague</span>`:chipCobro(envios.find(e=>String(e.id)===String(x.id)))}${plazoChip(x.limite,'')}</div>
         </div>
       </div>
       <div class="pctrl">
