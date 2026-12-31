@@ -1617,7 +1617,8 @@ async function cargarPedir(){
     if(r.error){ $('ped-lista').innerHTML=`<div class="vacio">${esc(r.error)}</div>`; return; }
     pedL=(r.lineas||[]).map(x=>({...x,obs:''}));
     pedSel=new Set();   // Andreu (2026-10-22): se eligen una por una («la 1 y la 3»); «Elegir todas» si son todas
-    $('ped-aviso').innerHTML=r.avisoFotos?`<div class="aviso">No pude traer las fotos de Shopify: ${esc(r.avisoFotos)} El PDF sale sin foto.</div>`:'';
+    $('ped-aviso').innerHTML=(r.avisoFotos?`<div class="aviso">No pude traer las fotos de Shopify: ${esc(r.avisoFotos)} El PDF sale sin foto.</div>`:'')
+    +(!r.avisoFotos&&pedL.some(x=>!x.foto)?`<div class="aviso"><b>Sin foto:</b> ${pedL.filter(x=>!x.foto).map(x=>esc(x.titulo)).join(', ')}. El nombre no es igual al de la tienda: mándale la foto a Pacho antes de pedirla.</div>`:'');
     pintarPedir();
   }catch(e){ $('ped-lista').innerHTML='<div class="vacio">Error de conexión</div>'; }
   pedUltimo(); pedPacho();
